@@ -2115,42 +2115,129 @@ body {
   margin: 8px 0;
 }
 
-/* 720p/小屏视口启动菜单紧凑自适配，保证模式选择与启动按钮一屏完整可见 */
+/* 720p/小屏视口启动菜单左侧紧凑面板 + 右侧无遮挡美少女赏鉴舞台 */
+#overlay {
+  background: linear-gradient(
+    90deg,
+    rgba(6, 9, 19, 0.90) 0%,
+    rgba(6, 9, 19, 0.72) 44%,
+    rgba(6, 9, 19, 0.04) 68%,
+    rgba(6, 9, 19, 0) 100%
+  );
+  backdrop-filter: none;
+  justify-content: flex-start;
+  padding-left: 34px;
+}
+
 #overlay .menu-card {
-  width: min(760px, 92vw);
+  width: min(465px, 44vw);
   max-height: 92vh;
   overflow-y: auto;
-  padding: 18px 26px;
+  padding: 18px 22px;
   clip-path: none;
   border-radius: 10px;
+  background: rgba(15, 23, 42, 0.86);
+  backdrop-filter: blur(12px);
 }
 
 #overlay .game-logo {
-  font-size: 1.85rem;
+  font-size: 1.72rem;
 }
 
 #overlay .game-sub {
-  font-size: 0.86rem;
+  font-size: 0.82rem;
   margin-top: 4px;
   margin-bottom: 12px;
 }
 
 #overlay .control-guide {
-  max-height: 175px;
+  max-height: 168px;
   overflow-y: auto;
-  padding: 10px 14px;
-  gap: 6px 14px;
+  padding: 10px 12px;
+  gap: 5px 10px;
   margin-bottom: 14px;
 }
 
 #overlay .guide-item {
-  font-size: 0.78rem;
+  font-size: 0.75rem;
   line-height: 1.35;
 }
 
 #overlay .start-btn {
-  padding: 11px 38px;
-  font-size: 1.02rem;
+  padding: 11px 32px;
+  font-size: 0.98rem;
+}
+
+/* 右下角美少女赏鉴与招牌摆拍控制条 */
+#showcase-dock {
+  position: fixed;
+  right: 24px;
+  bottom: 20px;
+  z-index: 120;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 7px;
+  pointer-events: auto;
+}
+
+.sd-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 11px;
+  border-radius: 10px;
+  background: rgba(10, 16, 32, 0.72);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 6px 22px rgba(2, 6, 23, 0.45);
+}
+
+.sd-tag {
+  font-family: 'Orbitron', sans-serif;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #f9a8d4;
+  margin-right: 4px;
+}
+
+.sd-btn {
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.32);
+  background: rgba(30, 41, 59, 0.75);
+  color: #e2e8f0;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.sd-btn:hover {
+  border-color: #f472b6;
+  color: #ffffff;
+  background: rgba(244, 114, 182, 0.22);
+}
+
+.sd-btn.active {
+  border-color: #f472b6;
+  background: linear-gradient(135deg, rgba(236, 72, 153, 0.45), rgba(56, 189, 248, 0.35));
+  color: #ffffff;
+  box-shadow: 0 0 12px rgba(244, 114, 182, 0.42);
+}
+
+/* 开场菜单与自由赏鉴期间隐藏遮挡画面边缘的常规战斗 HUD */
+body.showcase-active #mission-tracker,
+body.showcase-active #health-hud,
+body.showcase-active #skill-bar,
+body.showcase-active #ammo-hud,
+body.showcase-active #radar-wrapper,
+body.showcase-active #tactical-compass,
+body.showcase-active #stealth-status,
+body.showcase-active #crosshair-wrapper {
+  opacity: 0 !important;
+  pointer-events: none !important;
 }
 
 /* PVP 3D 世界投影标：存活队友头顶蓝标、A/B 包点定位标与 C4 告警标 */

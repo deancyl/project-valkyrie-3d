@@ -245,10 +245,11 @@ export class WeaponManager {
     this.weaponMeshGroup.scale.setScalar(0.84);
 
     this.backHolsterGroup = new THREE.Group();
-    this.backHolsterGroup.scale.setScalar(0.76);
-    // 背部斜挂主副武器姿态
-    this.backHolsterGroup.position.set(0.06, 0.12, -0.14);
-    this.backHolsterGroup.rotation.set(0.15, Math.PI, -0.58);
+    this.backHolsterGroup.scale.setScalar(0.62);
+    // 斜贴背部肩胛骨平面 (ZYX 先绕Y=90°使枪管沿X横向，再绕Z=48°斜向上下错肩，彻底避免横穿脖子)
+    this.backHolsterGroup.position.set(-0.12, -0.04, -0.145);
+    this.backHolsterGroup.rotation.order = 'ZYX';
+    this.backHolsterGroup.rotation.set(-0.08, Math.PI / 2, 0.85);
 
     this.muzzleSocket = new THREE.Group();
     this.ejectionSocket = new THREE.Group();
@@ -544,6 +545,11 @@ export class WeaponManager {
     for (const key of ALL_WEAPONS) {
       this.backMeshes[key].visible = backType !== null && key === backType && key !== this.currentWeapon;
     }
+  }
+
+  public setShowcaseHidden(hidden: boolean): void {
+    this.weaponMeshGroup.visible = !hidden;
+    this.backHolsterGroup.visible = !hidden;
   }
 
   public getConfig(): WeaponConfig {

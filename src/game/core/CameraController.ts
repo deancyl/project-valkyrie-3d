@@ -23,6 +23,7 @@ export class CameraController {
   public isFreeLook = false;
   public freeLookYaw = 0;
   public freeLookPitch = 0;
+  public freeLookRadius = 2.15;
 
   public camRecoilPitch = 0;
   public camRecoilYaw = 0;
@@ -51,6 +52,7 @@ export class CameraController {
     this.camRecoilPitch = 0;
     this.camRecoilYaw = 0;
     this.isFreeLook = false;
+    this.freeLookRadius = 2.15;
     this.currentCameraDist = 2.8;
     this.currentCameraSide = this.shoulderSide * 0.85;
     this.currentArmRatio = 1.0;
@@ -107,10 +109,15 @@ export class CameraController {
     if (this.isFreeLook) {
       this.freeLookYaw = this.yaw;
       this.freeLookPitch = this.pitch;
+      this.freeLookRadius = 2.15;
     } else {
       this.targetYaw = this.yaw;
       this.targetPitch = this.pitch;
     }
+  }
+
+  public zoomFreeLook(deltaY: number): void {
+    this.freeLookRadius = THREE.MathUtils.clamp(this.freeLookRadius + deltaY * 0.0014, 1.15, 2.95);
   }
 
   public addRecoil(pitchKick: number, yawKick: number): void {
@@ -152,27 +159,47 @@ export class CameraController {
 
     if (!opts.isGameStarted) {
       heroineRoot.visible = true;
-      const t = Date.now() * 0.0007;
-      const radius = 2.35;
+      const t = Date.now() * 0.00055;
+      const ry = heroineRoot.rotation.y;
+      const fwdX = Math.sin(ry);
+      const fwdZ = Math.cos(ry);
+      // 正前偏 3/4 优雅机位，同时向镜头左侧偏移视点使美少女稳居画面右侧黄金赏鉴区
+      const angleOffset = 0.24 + Math.sin(t) * 0.14;
+      const cA = Math.cos(angleOffset);
+      const sA = Math.sin(angleOffset);
+      const toCamX = fwdX * cA + fwdZ * sA;
+      const toCamZ = -fwdX * sA + fwdZ * cA;
+      // screenRight = camFwd(-toCam) × worldUp(0,1,0) = (toCamZ, 0, -toCamX)
+      const camRightX = toCamZ;
+      const camRightZ = -toCamX;
+      const radius = 2.15;
+
       camera.position.set(
-        playerPos.x + Math.sin(t) * radius,
-        playerPos.y + 1.22 + Math.sin(t * 0.5) * 0.1,
-        playerPos.z + Math.cos(t) * radius
+        playerPos.x + toCamX * radius - camRightX * 0.52,
+        playerPos.y + 1.15 + Math.sin(t * 0.8) * 0.03,
+        playerPos.z + toCamZ * radius - camRightZ * 0.52
       );
-      camera.lookAt(playerPos.x, playerPos.y + 1.05, playerPos.z);
+      camera.lookAt(
+        playerPos.x - camRightX * 0.58,
+        playerPos.y + 0.96,
+        playerPos.z - camRightZ * 0.58
+      );
       return;
     }
 
     if (this.isFreeLook && activeView === 'tps') {
       heroineRoot.visible = true;
-      const radius = 2.25;
+      const radius = this.freeLookRadius;
+      const closeT = THREE.MathUtils.clamp((2.2 - radius) / 1.05, 0, 1);
+      const focusY = THREE.MathUtils.lerp(0.98, 1.38, closeT);
+      const baseHeight = THREE.MathUtils.lerp(1.22, 1.44, closeT);
       const cy = Math.cos(this.freeLookPitch);
       camera.position.set(
         playerPos.x + Math.sin(this.freeLookYaw) * cy * radius,
-        playerPos.y + 1.24 + Math.sin(this.freeLookPitch) * radius,
+        playerPos.y + baseHeight + Math.sin(this.freeLookPitch) * radius,
         playerPos.z + Math.cos(this.freeLookYaw) * cy * radius
       );
-      camera.lookAt(playerPos.x, playerPos.y + 1.05, playerPos.z);
+      camera.lookAt(playerPos.x, playerPos.y + focusY, playerPos.z);
       return;
     }
 

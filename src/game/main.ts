@@ -4,7 +4,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 
-import { AnimeGirlModel } from './character/AnimeGirlModel';
+import { AllurePoseId, AnimeGirlModel } from './character/AnimeGirlModel';
 import { CyberArena, TacticalArenaLike } from './world/CyberArena';
 import { ProjectileSystem } from './combat/Projectiles';
 import { WeaponManager, WeaponType } from './combat/Weapons';
@@ -126,6 +126,7 @@ export class ValkyrieGame {
     this.arena = new CyberArena(this.scene);
     this.activeMap = this.arena;
     this.heroine = new AnimeGirlModel();
+    this.heroine.setPose('hip_wink');
     this.scene.add(this.heroine.root);
 
     this.player = new PlayerController();
@@ -223,12 +224,54 @@ export class ValkyrieGame {
       sound.startBgm();
       if (overlay) overlay.style.display = 'none';
       if (startNewMatch) {
+        this.heroine.setPose('auto');
+        this.syncShowcaseDockState();
         this.activateSelectedMode();
       }
       this.isPointerLocked = true;
       this.isGameStarted = true;
       this.safeRequestPointerLock();
     };
+
+    const poseLabels: Record<AllurePoseId, string> = {
+      auto: '自动魅惑 S 曲待机',
+      hip_wink: '叉腰回眸 Wink',
+      hair_flip: '慵懒撩发伸展',
+      glamour_crouch: '优雅展腿半蹲',
+      blow_kiss: '俏皮飞吻翘脚',
+    };
+
+    document.querySelectorAll('#showcase-dock .sd-btn[data-pose]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const pose = (e.currentTarget as HTMLElement).dataset.pose as AllurePoseId | undefined;
+        if (!pose) return;
+        this.heroine.setPose(pose);
+        this.syncShowcaseDockState();
+        sound.playSlide();
+        if (this.isGameStarted) {
+          this.hud.showKillBanner('VALKYRIE POSE', `摆拍姿态: ${poseLabels[pose]}`, false);
+        }
+      });
+    });
+
+    document.getElementById('sd-btn-avatar')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.triggerAvatarSwitch();
+    });
+    document.getElementById('sd-btn-stocking')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.triggerStockingToggle();
+    });
+    document.getElementById('sd-btn-denier')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.triggerDenierCycle();
+    });
+    document.getElementById('sd-btn-wings')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.triggerWingsToggle();
+    });
+    this.syncShowcaseDockState();
 
     if (startBtn) startBtn.addEventListener('click', () => requestLock(true));
     if (restartBtn) {
@@ -276,6 +319,7 @@ export class ValkyrieGame {
     });
 
     document.addEventListener('mousedown', (e) => {
+      if ((e.target as HTMLElement | null)?.closest('#showcase-dock')) return;
       if (this.isGameOver || this.isShopOpen || this.pvpHud.isBuyMenuOpen || this.isPausedForUpgrade) return;
       if (this.gameMode === 'pvp' && this.pvpMgr?.phase === 'match_end') return;
       if (overlay && overlay.style.display !== 'none') return;
@@ -314,6 +358,10 @@ export class ValkyrieGame {
     window.addEventListener(
       'wheel',
       (e) => {
+        if (this.isGameStarted && this.camCtrl.isFreeLook && this.camCtrl.viewMode === 'tps') {
+          this.camCtrl.zoomFreeLook(e.deltaY);
+          return;
+        }
         if (!this.isGameStarted || this.isGameOver || this.isShopOpen || this.isPausedForUpgrade || this.pvpHud.isBuyMenuOpen) return;
         if (this.gameMode === 'pvp' && this.pvpMgr) {
           const local = this.pvpMgr.getLocalPlayer();
@@ -504,30 +552,21 @@ export class ValkyrieGame {
         this.hud.showKillBanner('VIEW MODE', modeText, false);
         sound.playSlide();
       }
-      if (e.code === 'KeyU') {
-        this.heroine.switchAvatar();
-        const nextName = this.heroine.currentAvatarIndex === 0 ? '剑星伊芙 · 暗黑纳米战衣' : '剑星伊芙 · 星际空降战服';
-        this.hud.showKillBanner('AVATAR SWITCH', `切换外观: ${nextName}`, false);
-        sound.playUpgrade();
-      }
-      if (e.code === 'KeyO') {
-        const vis = this.heroine.toggleWings();
-        this.hud.showKillBanner('WINGS TOGGLE', vis ? '等离子光翼已展开' : '光翼已收起 · 展现伊芙战衣背影', false);
-        sound.playSlide();
-      }
-      if (e.code === 'KeyK') {
-        const style = this.heroine.toggleStockingStyle();
-        const styleName = style === 'pantyhose' ? '连裤透肉黑丝 (Pantyhose)' : '过膝绝对领域黑丝 (Thigh-High)';
-        this.hud.showKillBanner('STOCKING STYLE', `黑丝款式: ${styleName}`, false);
-        sound.playUpgrade();
-      }
-      if (e.code === 'KeyL') {
-        const deniers = [0.36, 0.48, 0.78];
-        const cur = this.heroine.stockingDenier;
-        const nextIdx = Math.abs(cur - 0.36) < 0.05 ? 1 : Math.abs(cur - 0.48) < 0.05 ? 2 : 0;
-        this.heroine.setStockingDenier(deniers[nextIdx]);
-        const desc = nextIdx === 0 ? '30D 极薄透肉诱惑' : nextIdx === 1 ? '40D 黄金半透黑丝' : '80D 浓黑高密质感';
-        this.hud.showKillBanner('DENIER ADJUST', `透肉厚度: ${desc}`, false);
+      if (e.code === 'KeyU') this.triggerAvatarSwitch();
+      if (e.code === 'KeyO') this.triggerWingsToggle();
+      if (e.code === 'KeyK') this.triggerStockingToggle();
+      if (e.code === 'KeyL') this.triggerDenierCycle();
+      if (e.code === 'KeyH' && this.isGameStarted && !this.isPausedForUpgrade) {
+        const nextPose = this.heroine.cyclePose();
+        this.syncShowcaseDockState();
+        const names: Record<AllurePoseId, string> = {
+          auto: '自动魅惑 S 曲待机',
+          hip_wink: '叉腰回眸 Wink',
+          hair_flip: '慵懒撩发伸展',
+          glamour_crouch: '优雅展腿半蹲',
+          blow_kiss: '俏皮飞吻翘脚',
+        };
+        this.hud.showKillBanner('VALKYRIE POSE', `摆拍姿态: ${names[nextPose]}`, false);
         sound.playSlide();
       }
       if (e.code === 'KeyP') {
@@ -547,6 +586,43 @@ export class ValkyrieGame {
         this.camCtrl.toggleFreeLook(false);
       }
     });
+  }
+
+  private syncShowcaseDockState(): void {
+    document.querySelectorAll('#showcase-dock .sd-btn[data-pose]').forEach((btn) => {
+      const p = (btn as HTMLElement).dataset.pose;
+      btn.classList.toggle('active', p === this.heroine.activePose);
+    });
+  }
+
+  private triggerAvatarSwitch(): void {
+    this.heroine.switchAvatar();
+    const nextName = this.heroine.currentAvatarIndex === 0 ? '剑星伊芙 · 暗黑纳米战衣' : '剑星伊芙 · 星际空降战服';
+    this.hud.showKillBanner('AVATAR SWITCH', `切换外观: ${nextName}`, false);
+    sound.playUpgrade();
+  }
+
+  private triggerWingsToggle(): void {
+    const vis = this.heroine.toggleWings();
+    this.hud.showKillBanner('WINGS TOGGLE', vis ? '等离子光翼已展开' : '光翼已收起 · 展现伊芙战衣背影', false);
+    sound.playSlide();
+  }
+
+  private triggerStockingToggle(): void {
+    const style = this.heroine.toggleStockingStyle();
+    const styleName = style === 'pantyhose' ? '连裤透肉黑丝 (Pantyhose)' : '过膝绝对领域黑丝 (Thigh-High)';
+    this.hud.showKillBanner('STOCKING STYLE', `黑丝款式: ${styleName}`, false);
+    sound.playUpgrade();
+  }
+
+  private triggerDenierCycle(): void {
+    const deniers = [0.36, 0.48, 0.78];
+    const cur = this.heroine.stockingDenier;
+    const nextIdx = Math.abs(cur - 0.36) < 0.05 ? 1 : Math.abs(cur - 0.48) < 0.05 ? 2 : 0;
+    this.heroine.setStockingDenier(deniers[nextIdx]);
+    const desc = nextIdx === 0 ? '30D 极薄透肉诱惑' : nextIdx === 1 ? '40D 黄金半透黑丝' : '80D 浓黑高密质感';
+    this.hud.showKillBanner('DENIER ADJUST', `透肉厚度: ${desc}`, false);
+    sound.playSlide();
   }
 
   private applyOverclockEffect(cardId: string): void {
@@ -1506,7 +1582,21 @@ export class ValkyrieGame {
     const localStrafeX = Math.cos(heroineYaw) * this.player.vel.x - Math.sin(heroineYaw) * this.player.vel.z;
     const localStrafeZ = Math.sin(heroineYaw) * this.player.vel.x + Math.cos(heroineYaw) * this.player.vel.z;
 
-    this.heroine.update(playerDelta, {
+    const isShowcase = !this.isGameStarted || (this.camCtrl.isFreeLook && this.camCtrl.viewMode === 'tps');
+    const showDock =
+      isShowcase &&
+      !this.isShopOpen &&
+      !this.pvpHud.isBuyMenuOpen &&
+      !this.isPausedForUpgrade &&
+      !this.hud.isBigMapOpen &&
+      !this.isGameOver;
+    document.body.classList.toggle('showcase-active', showDock);
+    const showcaseDock = document.getElementById('showcase-dock');
+    if (showcaseDock) {
+      showcaseDock.style.display = showDock ? 'flex' : 'none';
+    }
+
+    const animState = {
       isMoving: this.player.vel.lengthSq() > 0.1,
       isSprinting: this.player.isSprinting,
       isAiming: this.isAiming,
@@ -1518,6 +1608,8 @@ export class ValkyrieGame {
       isSliding: this.player.isSliding,
       isShooting: this.isFiring,
       isInspecting: this.isInspecting,
+      isShowcase,
+      cameraWorldPos: this.camera.position,
       isReloading: this.weaponMgr.isReloading,
       reloadProgress: this.weaponMgr.reloadProgress,
       reloadStage: this.weaponMgr.reloadStage,
@@ -1532,7 +1624,13 @@ export class ValkyrieGame {
       slideProgress: this.player.slideTimer / this.player.slideDuration,
       strafeX: localStrafeX / baseSpeed,
       strafeZ: localStrafeZ / baseSpeed,
-    });
+    };
+
+    const hideWeaponsForAllure =
+      this.heroine.isShowingPose(animState) && !this.isFiring && !this.isAiming && !this.weaponMgr.isReloading;
+    this.weaponMgr.setShowcaseHidden(hideWeaponsForAllure);
+
+    this.heroine.update(playerDelta, animState);
 
     this.weaponMgr.update(playerDelta);
     this.projectileSys.update(worldDelta);

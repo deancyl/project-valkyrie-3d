@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { VRMLoaderPlugin, VRM, VRMUtils } from '@pixiv/three-vrm';
 
+export type AllurePoseId = 'auto' | 'hip_wink' | 'hair_flip' | 'glamour_crouch' | 'blow_kiss';
+
 export interface CharacterAnimationState {
   isMoving: boolean;
   isSprinting: boolean;
@@ -14,6 +16,8 @@ export interface CharacterAnimationState {
   isSliding: boolean;
   isShooting: boolean;
   isInspecting: boolean;
+  isShowcase?: boolean;
+  cameraWorldPos?: THREE.Vector3;
   isReloading?: boolean;
   reloadProgress?: number;
   reloadStage?: 'eject' | 'insert' | 'chamber' | 'none';
@@ -80,6 +84,17 @@ export class AnimeGirlModel {
   private modelPivot: THREE.Group;
   private fallbackGroup: THREE.Group;
   private rimLight: THREE.PointLight;
+  private faceKeyLight: THREE.PointLight;
+
+  // 魅惑摆拍与动作融合状态
+  public activePose: AllurePoseId = 'auto';
+  private allureBlend = 0;
+  private idleAllureTimer = 0;
+  private kissParticlePool: Array<{ sprite: THREE.Sprite; vel: THREE.Vector3; life: number; maxLife: number }> = [];
+  private cachedHeartTex: THREE.CanvasTexture | null = null;
+  private kissBurstCycle = -1;
+  private lastHeadCamYaw = 0;
+  private lastHeadCamPitch = 0;
 
 
   // 物理与动作状态时钟
@@ -109,6 +124,9 @@ export class AnimeGirlModel {
   private exprAngry = 0;
   private exprHappy = 0;
   private exprAa = 0;
+  private exprWinkR = 0;
+  private exprRelaxed = 0;
+  private exprOh = 0;
 
   // Shader Uniforms 引用
   private stockingUniformsList: StockingShaderUniforms[] = [];
@@ -139,6 +157,12 @@ export class AnimeGirlModel {
   private readonly ikAntiBend = new THREE.Vector3();
   private readonly ikMat = new THREE.Matrix4();
   private readonly ikParentInv = new THREE.Quaternion();
+  private readonly poseRGripPos = new THREE.Vector3();
+  private readonly poseLGripPos = new THREE.Vector3();
+  private readonly poseRPolePos = new THREE.Vector3();
+  private readonly poseLPolePos = new THREE.Vector3();
+  private readonly poseRHandEuler = new THREE.Euler(0, 0, 0, 'XYZ');
+  private readonly poseLHandEuler = new THREE.Euler(0, 0, 0, 'XYZ');
   private readonly ikRetRight = {
     qUpper: new THREE.Quaternion(),
     qLower: new THREE.Quaternion(),
@@ -180,11 +204,16 @@ export class AnimeGirlModel {
     this.backWeaponSocket.name = 'back_weapon_holster_socket';
     this.root.add(this.backWeaponSocket);
 
-    // 剑星专属双色轮廓背光：暖金主轮廓光 + 冷蓝微补光，雕塑感勾勒胶衣高光与黑丝曲线
-    this.rimLight = new THREE.PointLight(0xffd2a6, 1.45, 3.2, 1.8);
+    // 剑星专属三点影棚柔光：暖金玫瑰轮廓背光 + 正面暖肤柔光主灯，雕塑感勾勒五官、锁骨与透肉黑丝曲线
+    this.rimLight = new THREE.PointLight(0xffcfa8, 2.0, 3.6, 1.7);
     this.rimLight.name = 'character_silhouette_rim_light';
-    this.rimLight.position.set(-0.48, 1.52, -1.08);
+    this.rimLight.position.set(-0.55, 1.38, -1.05);
     this.root.add(this.rimLight);
+
+    this.faceKeyLight = new THREE.PointLight(0xffeada, 2.25, 3.6, 1.5);
+    this.faceKeyLight.name = 'character_face_key_light';
+    this.faceKeyLight.position.set(0.48, 1.56, 1.25);
+    this.root.add(this.faceKeyLight);
 
 
 
@@ -334,8 +363,26 @@ export class AnimeGirlModel {
   public toggleRimLight(visible?: boolean): boolean {
     const next = visible !== undefined ? visible : !this.rimLight.visible;
     this.rimLight.visible = next;
-
+    this.faceKeyLight.visible = next;
     return next;
+  }
+
+  public setPose(pose: AllurePoseId): void {
+    this.activePose = pose;
+    this.kissBurstCycle = -1;
+  }
+
+  public cyclePose(): AllurePoseId {
+    const order: AllurePoseId[] = ['auto', 'hip_wink', 'hair_flip', 'glamour_crouch', 'blow_kiss'];
+    const next = order[(order.indexOf(this.activePose) + 1) % order.length];
+    this.setPose(next);
+    return next;
+  }
+
+  public isShowingPose(state?: CharacterAnimationState): boolean {
+    if (this.allureBlend > 0.25) return true;
+    if (state?.isShowcase) return true;
+    return this.activePose !== 'auto' && !state?.isMoving && !state?.isShooting && !state?.isAiming;
   }
 
   public triggerRecoil(power = 1.0): void {
@@ -377,7 +424,9 @@ export class AnimeGirlModel {
 
     if (this.currentVrm) {
       this.updateHumanoidAnimation(dt, state);
+      this.updateLookAt(dt, state);
       this.updateExpressions(dt, state);
+      this.updateKissParticles(dt);
       this.applyRecoilToSpringBones(state);
       this.currentVrm.update(dt);
     }
@@ -434,20 +483,20 @@ export class AnimeGirlModel {
           return this.createSheerStockingMaterial(anyMat, minY, legHeight, false);
         }
 
-        // 4. 其余所有服装/外套/裙装/鞋靴/配饰：统一重塑为《剑星》深玄黑碳纤战术服，彻底消除白色衣袖过曝
+        // 4. 其余所有服装/外套/裙装/鞋靴/配饰：统一重塑为《剑星》丝绒高光清漆纳米战服
         const isShoe = /shoe|boot/.test(name);
         const suitMat = new THREE.MeshPhysicalMaterial({
           name: `${origMat.name}_StellarEveNanosuit`,
           map: anyMat.map ?? null,
           normalMap: anyMat.normalMap ?? null,
           emissiveMap: anyMat.emissiveMap ?? null,
-          color: isShoe ? new THREE.Color(0x12141b) : new THREE.Color(0x323946),
-          roughness: isShoe ? 0.2 : 0.34,
-          metalness: isShoe ? 0.45 : 0.24,
-          clearcoat: 0.70,
-          clearcoatRoughness: 0.22,
-          sheen: 0.22,
-          sheenColor: new THREE.Color(0x64748b),
+          color: isShoe ? new THREE.Color(0x10131a) : new THREE.Color(0x2d3544),
+          roughness: isShoe ? 0.18 : 0.28,
+          metalness: isShoe ? 0.5 : 0.26,
+          clearcoat: 0.86,
+          clearcoatRoughness: 0.16,
+          sheen: 0.42,
+          sheenColor: new THREE.Color(0x94a3b8),
           transparent: origMat.transparent,
           alphaTest: origMat.alphaTest,
           side: origMat.side,
@@ -475,7 +524,7 @@ export class AnimeGirlModel {
     fullMeshAsStocking: boolean
   ): THREE.MeshPhysicalMaterial {
     const uniforms: StockingShaderUniforms = {
-      uSkinColor: { value: new THREE.Color(0xf0bfa4) }, // 黄金时刻暖透瓷白肌肤
+      uSkinColor: { value: new THREE.Color(0xf6cbb2) }, // 暖瓷肌透肉底色
       uDenier: { value: this.stockingDenier },
       uLegMinY: { value: fullMeshAsStocking ? -10.0 : minY },
       uStockingTopY: {
@@ -556,16 +605,16 @@ export class AnimeGirlModel {
              vec3 viewDir = normalize(vViewPosition);
              float ndotv = clamp(dot(normalize(normal), viewDir), 0.0, 1.0);
              float effectiveDenier = clamp(uDenier + topBandMask * 0.28 * lacePattern, 0.22, 0.96);
-             float sheerTransmission = pow(ndotv, 1.55) * (1.0 - effectiveDenier);
+             float sheerTransmission = pow(ndotv, 1.35) * (1.0 - effectiveDenier);
 
              float microWeave = 0.98 + 0.02 * sin(vRestPos.y * 64.0);
-             vec3 baseSkin = mix(uSkinColor, diffuseColor.rgb, 0.42);
-             vec3 velvetBlack = vec3(0.022, 0.018, 0.028);
-             vec3 stockingColor = mix(velvetBlack, baseSkin * 0.95, sheerTransmission) * microWeave;
+             vec3 baseSkin = mix(uSkinColor, diffuseColor.rgb, 0.36);
+             vec3 velvetBlack = vec3(0.02, 0.016, 0.026);
+             vec3 stockingColor = mix(velvetBlack, baseSkin * 0.98, sheerTransmission) * microWeave;
 
              // 黄金时刻边缘丝绒反光，极致立体凸显大腿弧度
-             float rimSheen = pow(1.0 - ndotv, 2.8) * 0.16 * (1.0 - topBandMask * 0.45);
-             stockingColor += mix(vec3(0.66, 0.50, 0.44), vec3(0.45, 0.68, 0.95), smoothstep(-0.2, 0.4, vRestPos.x)) * rimSheen;
+             float rimSheen = pow(1.0 - ndotv, 2.5) * 0.22 * (1.0 - topBandMask * 0.4);
+             stockingColor += mix(vec3(0.78, 0.56, 0.48), vec3(0.48, 0.72, 0.98), smoothstep(-0.2, 0.4, vRestPos.x)) * rimSheen;
 
              diffuseColor.rgb = mix(diffuseColor.rgb, stockingColor, stockingMask);
              roughnessFactor = mix(0.46, 0.28 + topBandMask * 0.16, stockingMask);
@@ -665,7 +714,8 @@ export class AnimeGirlModel {
   private applyRecoilToSpringBones(state: CharacterAnimationState): void {
     if (this.springBaseGravity.size === 0) return;
     const impulse = this.recoilKickVel * 0.17;
-    const isActive = Math.abs(impulse) > 0.005 || state.isShooting;
+    const isBreeze = this.isShowingPose(state) || state.isShowcase;
+    const isActive = Math.abs(impulse) > 0.005 || state.isShooting || isBreeze;
 
     if (!isActive) {
       if (!this.springIsDirty) return;
@@ -680,18 +730,21 @@ export class AnimeGirlModel {
     }
 
     this.springIsDirty = true;
+    const breezeX = isBreeze ? Math.sin(this.animTimer * 1.65) * 0.22 : 0;
+    const breezeZ = isBreeze ? Math.cos(this.animTimer * 1.15) * 0.14 : 0;
+
     this.springBaseGravity.forEach((base, jointObj) => {
       const joint = jointObj as { settings?: { gravityDir?: THREE.Vector3; gravityPower?: number } };
       if (!joint.settings?.gravityDir) return;
 
       joint.settings.gravityDir
         .set(
-          base.x + Math.sin(this.animTimer * 38) * Math.abs(impulse) * 0.26,
+          base.x + breezeX + Math.sin(this.animTimer * 38) * Math.abs(impulse) * 0.26,
           base.y + impulse * 0.38,
-          base.z - Math.abs(impulse) * 0.95
+          base.z + breezeZ - Math.abs(impulse) * 0.95
         )
         .normalize();
-      joint.settings.gravityPower = base.power + Math.min(1.8, Math.abs(impulse) * 1.5);
+      joint.settings.gravityPower = base.power + Math.min(1.8, Math.abs(impulse) * 1.5) + (isBreeze ? 0.16 : 0);
     });
   }
 
@@ -801,6 +854,35 @@ export class AnimeGirlModel {
     const isProne = stance === 'prone';
     const isTraversal = !!state.traversalType && state.traversalType !== 'none';
 
+    const canAllureIdle =
+      !state.isMoving &&
+      !state.isShooting &&
+      !state.isAiming &&
+      !state.isReloading &&
+      !state.isRolling &&
+      !state.isSliding &&
+      !state.isInspecting &&
+      !isProne &&
+      !isTraversal &&
+      (!state.isCrouching || this.activePose === 'glamour_crouch');
+
+    if (canAllureIdle) {
+      this.idleAllureTimer += dt;
+    } else {
+      this.idleAllureTimer = 0;
+    }
+
+    const wantsExplicitPose = this.activePose !== 'auto' && canAllureIdle;
+    const wantsAutoAllure =
+      this.activePose === 'auto' && canAllureIdle && stance === 'stand' && (Boolean(state.isShowcase) || this.idleAllureTimer > 2.6);
+    const allureTarget = wantsExplicitPose || wantsAutoAllure ? 1.0 : 0.0;
+    const blendRate = allureTarget > 0.5 ? 6.5 : 24.0;
+    this.allureBlend = THREE.MathUtils.lerp(this.allureBlend, allureTarget, 1 - Math.exp(-blendRate * dt));
+
+    if (!wantsExplicitPose && !wantsAutoAllure && hips) {
+      hips.position.x = THREE.MathUtils.lerp(hips.position.x, 0, smoothFast);
+    }
+
     if (state.isRolling) {
       const pivotY = this.initialHipsY * 0.72;
       const rollSin = Math.sin(state.rollProgress * Math.PI);
@@ -899,7 +981,10 @@ export class AnimeGirlModel {
         this.dampBoneEuler(lUpperLeg, -1.12, 0.12, 0.08, 16, dt);
         this.dampBoneEuler(lLowerLeg, 1.65, 0, 0, 16, dt);
         this.dampBoneEuler(lFoot, 0.15, 0, 0, 16, dt);
-      } else if (stance === 'crouch' || state.isCrouching) {
+      } else if (
+        (stance === 'crouch' || state.isCrouching) &&
+        !(this.activePose === 'glamour_crouch' && canAllureIdle)
+      ) {
         // 现代战争低姿战术蹲伏 (保持双膝自然前顶外展与足底贴地，杜绝内八或后折)
         const crouchBob = state.isMoving ? Math.sin(this.walkPhase * 2) * 0.014 : 0;
         if (hips) {
@@ -978,8 +1063,157 @@ export class AnimeGirlModel {
           dt
         );
 
-        if (state.isMoving) {
-          const legAmp = state.isSprinting ? 0.78 : state.isAiming ? 0.38 : 0.54;
+        if (wantsExplicitPose || wantsAutoAllure) {
+          this.modelPivot.position.y = THREE.MathUtils.lerp(this.modelPivot.position.y, 0, smoothFast);
+          this.modelPivot.position.z = THREE.MathUtils.lerp(this.modelPivot.position.z, 0, smoothFast);
+          this.currentVrm.scene.position.y = THREE.MathUtils.lerp(this.currentVrm.scene.position.y, 0, smoothFast);
+          this.modelPivot.rotation.x = THREE.MathUtils.lerp(this.modelPivot.rotation.x, 0, smoothFast);
+
+          const t = this.animTimer;
+          const breathe = Math.sin(t * 2.1) * 0.006;
+          const sway = Math.sin(t * 1.35) * 0.018;
+          const poseId: AllurePoseId = wantsExplicitPose ? this.activePose : 'auto';
+          const camPitchHead = this.lastHeadCamPitch;
+          const camYawHead = this.lastHeadCamYaw;
+
+          if (poseId === 'hip_wink') {
+            if (hips) {
+              hips.position.x = THREE.MathUtils.lerp(hips.position.x, 0.042, smoothFast);
+              hips.position.y = THREE.MathUtils.lerp(hips.position.y, this.initialHipsY - 0.032 + breathe, smoothFast);
+              this.dampBoneEuler(hips, -0.08, -0.32 + sway, 0.125, 10, dt);
+            }
+            this.dampBoneEuler(spine, 0.05, 0.24 - sway * 0.6, -0.095, 10, dt);
+            this.dampBoneEuler(chest, -0.1, 0.16, -0.04, 10, dt);
+            this.dampBoneEuler(head, -0.06 + camPitchHead, 0.22 + camYawHead, -0.12, 12, dt);
+
+            this.dampBoneEuler(lUpperLeg, -0.06, 0.05, 0.01, 12, dt);
+            this.dampBoneEuler(lLowerLeg, 0.09, 0, 0, 12, dt);
+            this.dampBoneEuler(lFoot, -0.04, 0.04, 0, 12, dt);
+
+            this.dampBoneEuler(rUpperLeg, -0.34, -0.28, -0.15, 12, dt);
+            this.dampBoneEuler(rLowerLeg, 0.58, 0, 0, 12, dt);
+            this.dampBoneEuler(rFoot, -0.2, -0.05, 0, 12, dt);
+
+            this.poseRGripPos.set(-0.15, 0.93, 0.02);
+            this.poseRPolePos.set(-0.42, 1.08, -0.18);
+            this.poseLGripPos.set(0.21, 1.31 + Math.sin(t * 2.0) * 0.015, 0.08);
+            this.poseLPolePos.set(0.42, 1.20, 0.04);
+            this.poseRHandEuler.set(0.15, 0, -0.35 * this.rightArmLocalSign);
+            this.poseLHandEuler.set(-0.18, 0.16 * this.leftArmLocalSign, 0.22 * this.leftArmLocalSign);
+          } else if (poseId === 'hair_flip') {
+            if (hips) {
+              hips.position.x = THREE.MathUtils.lerp(hips.position.x, -0.036, smoothFast);
+              hips.position.y = THREE.MathUtils.lerp(hips.position.y, this.initialHipsY - 0.022 + breathe, smoothFast);
+              this.dampBoneEuler(hips, -0.09, 0.22 + sway, -0.105, 10, dt);
+            }
+            this.dampBoneEuler(spine, 0.02, -0.16, 0.08, 10, dt);
+            this.dampBoneEuler(chest, -0.14, -0.12, 0.04, 10, dt);
+            this.dampBoneEuler(head, -0.12 + camPitchHead, 0.14 + camYawHead, 0.11, 12, dt);
+
+            this.dampBoneEuler(lUpperLeg, -0.28, 0.22, 0.12, 12, dt);
+            this.dampBoneEuler(lLowerLeg, 0.48, 0, 0, 12, dt);
+            this.dampBoneEuler(lFoot, -0.16, 0.04, 0, 12, dt);
+
+            this.dampBoneEuler(rUpperLeg, -0.04, -0.04, -0.02, 12, dt);
+            this.dampBoneEuler(rLowerLeg, 0.08, 0, 0, 12, dt);
+            this.dampBoneEuler(rFoot, -0.04, -0.03, 0, 12, dt);
+
+            this.poseRGripPos.set(-0.21, 1.43 + Math.sin(t * 2.2) * 0.018, -0.02);
+            this.poseRPolePos.set(-0.46, 1.36, 0.04);
+            this.poseLGripPos.set(0.21, 1.40 + Math.cos(t * 2.1) * 0.018, 0.05);
+            this.poseLPolePos.set(0.45, 1.30, 0.06);
+            this.poseRHandEuler.set(-0.22, -0.18 * this.rightArmLocalSign, -0.22 * this.rightArmLocalSign);
+            this.poseLHandEuler.set(-0.22, 0.18 * this.leftArmLocalSign, 0.22 * this.leftArmLocalSign);
+          } else if (poseId === 'glamour_crouch') {
+            if (hips) {
+              hips.position.x = THREE.MathUtils.lerp(hips.position.x, 0.026, smoothFast);
+              hips.position.y = THREE.MathUtils.lerp(hips.position.y, this.initialHipsY - 0.34 + breathe, smoothFast);
+              this.dampBoneEuler(hips, -0.12, -0.26 + sway * 0.5, 0.06, 12, dt);
+            }
+            this.dampBoneEuler(spine, 0.18, 0.20, -0.05, 12, dt);
+            this.dampBoneEuler(chest, -0.08, 0.14, -0.02, 12, dt);
+            this.dampBoneEuler(head, -0.12 + camPitchHead, 0.16 + camYawHead, -0.11, 12, dt);
+
+            this.dampBoneEuler(rUpperLeg, -1.04, -0.16, -0.08, 14, dt);
+            this.dampBoneEuler(rLowerLeg, 1.64, 0, 0, 14, dt);
+            this.dampBoneEuler(rFoot, -0.44, -0.04, 0, 14, dt);
+
+            this.dampBoneEuler(lUpperLeg, -0.62, 0.24, 0.20, 14, dt);
+            this.dampBoneEuler(lLowerLeg, 0.86, 0, 0, 14, dt);
+            this.dampBoneEuler(lFoot, -0.22, 0.06, 0, 14, dt);
+
+            this.poseRGripPos.set(-0.14, 0.66, 0.04);
+            this.poseRPolePos.set(-0.38, 0.84, -0.16);
+            this.poseLGripPos.set(0.18, 0.72, 0.24);
+            this.poseLPolePos.set(0.36, 0.90, 0.02);
+            this.poseRHandEuler.set(0.18, 0, -0.3 * this.rightArmLocalSign);
+            this.poseLHandEuler.set(0.28, 0.1 * this.leftArmLocalSign, 0.1 * this.leftArmLocalSign);
+          } else if (poseId === 'blow_kiss') {
+            const cycleCount = Math.floor(t * 0.42);
+            const kissT = (t * 0.42) % 1;
+            const extend = kissT < 0.35 ? 0 : kissT < 0.68 ? (kissT - 0.35) / 0.33 : Math.max(0, 1 - (kissT - 0.68) / 0.32);
+
+            if (hips) {
+              hips.position.x = THREE.MathUtils.lerp(hips.position.x, 0.036, smoothFast);
+              hips.position.y = THREE.MathUtils.lerp(hips.position.y, this.initialHipsY - 0.015 + breathe, smoothFast);
+              this.dampBoneEuler(hips, -0.07, -0.20 + sway, 0.10, 10, dt);
+            }
+            this.dampBoneEuler(spine, 0.03, 0.15, -0.07, 10, dt);
+            this.dampBoneEuler(chest, -0.08, 0.10, -0.03, 10, dt);
+            this.dampBoneEuler(head, -0.06 + camPitchHead, 0.12 + camYawHead, -0.13, 12, dt);
+
+            this.dampBoneEuler(lUpperLeg, -0.04, 0.04, 0.02, 12, dt);
+            this.dampBoneEuler(lLowerLeg, 0.06, 0, 0, 12, dt);
+            this.dampBoneEuler(lFoot, -0.02, 0.03, 0, 12, dt);
+
+            // 小腿后翘 Pop-Heel 俏皮性感
+            this.dampBoneEuler(rUpperLeg, 0.18, -0.14, -0.08, 12, dt);
+            this.dampBoneEuler(rLowerLeg, 1.12, 0, 0, 12, dt);
+            this.dampBoneEuler(rFoot, 0.25, 0, 0, 12, dt);
+
+            this.poseLGripPos.set(0.15, 0.93, 0.03);
+            this.poseLPolePos.set(0.41, 1.06, -0.16);
+            this.poseRGripPos.set(
+              THREE.MathUtils.lerp(-0.07, -0.10, extend),
+              THREE.MathUtils.lerp(1.29, 1.27, extend),
+              THREE.MathUtils.lerp(0.24, 0.46, extend)
+            );
+            this.poseRPolePos.set(-0.28, 1.12, 0.06);
+            this.poseRHandEuler.set(-0.28 * (1 - extend), 0, -0.12 * this.rightArmLocalSign);
+            this.poseLHandEuler.set(0.15, 0, 0.32 * this.leftArmLocalSign);
+
+            if (kissT > 0.4 && kissT < 0.52 && this.kissBurstCycle !== cycleCount) {
+              this.kissBurstCycle = cycleCount;
+              this.emitKissParticles(this.poseRGripPos);
+            }
+          } else {
+            // 'auto': S 曲线偏胯重心待机
+            if (hips) {
+              hips.position.x = THREE.MathUtils.lerp(hips.position.x, 0.032, smoothFast);
+              hips.position.y = THREE.MathUtils.lerp(hips.position.y, this.initialHipsY - 0.024 + breathe, smoothFast);
+              this.dampBoneEuler(hips, -0.06, -0.16 + sway, 0.095, 9, dt);
+            }
+            this.dampBoneEuler(spine, 0.04, 0.14 - sway * 0.5, -0.075, 9, dt);
+            this.dampBoneEuler(chest, -0.08, 0.08, -0.03, 9, dt);
+            this.dampBoneEuler(head, camPitchHead - 0.03, camYawHead * 0.85, -0.07 + Math.sin(t * 1.2) * 0.04, 10, dt);
+
+            this.dampBoneEuler(lUpperLeg, -0.08, 0.05, 0.01, 10, dt);
+            this.dampBoneEuler(lLowerLeg, 0.12, 0, 0, 10, dt);
+            this.dampBoneEuler(lFoot, -0.04, 0.04, 0, 10, dt);
+
+            this.dampBoneEuler(rUpperLeg, -0.24, -0.22, -0.12, 10, dt);
+            this.dampBoneEuler(rLowerLeg, 0.42, 0, 0, 10, dt);
+            this.dampBoneEuler(rFoot, -0.14, -0.05, 0, 10, dt);
+
+            this.poseLGripPos.set(0.20, 0.90, 0.04);
+            this.poseLPolePos.set(0.36, 1.06, -0.14);
+            this.poseRGripPos.set(-0.22, 0.84, 0.08);
+            this.poseRPolePos.set(-0.34, 1.04, -0.16);
+            this.poseRHandEuler.set(0.08, 0, -0.14 * this.rightArmLocalSign);
+            this.poseLHandEuler.set(0.14, 0, 0.25 * this.leftArmLocalSign);
+          }
+        } else if (state.isMoving) {
+          const legAmp = state.isSprinting ? 0.78 : state.isAiming ? 0.38 : 0.56;
           const dirSign = state.strafeZ !== undefined && state.strafeZ < -0.15 ? -1.0 : 1.0;
           const sinL = Math.sin(this.walkPhase) * dirSign;
           const cosL = Math.cos(this.walkPhase) * dirSign;
@@ -989,8 +1223,8 @@ export class AnimeGirlModel {
 
           const lThigh = THREE.MathUtils.clamp(sinL * legAmp, -0.82, 0.58);
           const rThigh = THREE.MathUtils.clamp(sinR * legAmp, -0.82, 0.58);
-          this.dampBoneEuler(lUpperLeg, lThigh, 0.02, 0.032 + latTilt, 18, dt);
-          this.dampBoneEuler(rUpperLeg, rThigh, -0.02, -0.032 + latTilt, 18, dt);
+          this.dampBoneEuler(lUpperLeg, lThigh, 0.03, 0.016 + latTilt, 18, dt);
+          this.dampBoneEuler(rUpperLeg, rThigh, -0.03, -0.016 + latTilt, 18, dt);
 
           const lKnee = THREE.MathUtils.clamp(-sinL * legAmp * 1.15 + Math.max(0, cosL) * 0.38, 0.05, 1.32);
           const rKnee = THREE.MathUtils.clamp(-sinR * legAmp * 1.15 + Math.max(0, cosR) * 0.38, 0.05, 1.32);
@@ -1000,11 +1234,11 @@ export class AnimeGirlModel {
           this.dampBoneEuler(lFoot, THREE.MathUtils.clamp(-(lThigh + lKnee) * 0.65, -0.35, 0.25), 0, 0, 18, dt);
           this.dampBoneEuler(rFoot, THREE.MathUtils.clamp(-(rThigh + rKnee) * 0.65, -0.35, 0.25), 0, 0, 18, dt);
         } else {
-          // 自然并立微倾站姿：足底平踏地面，双腿平行舒展无内扣交叉
-          this.dampBoneEuler(lUpperLeg, -0.06, 0.03, 0.03, 10, dt);
-          this.dampBoneEuler(rUpperLeg, 0.03, -0.03, -0.03, 10, dt);
-          this.dampBoneEuler(lLowerLeg, 0.1, 0, 0, 10, dt);
-          this.dampBoneEuler(rLowerLeg, 0.04, 0, 0, 10, dt);
+          // 常规持枪站姿
+          this.dampBoneEuler(lUpperLeg, -0.06, 0.04, 0.02, 10, dt);
+          this.dampBoneEuler(rUpperLeg, 0.04, -0.04, -0.02, 10, dt);
+          this.dampBoneEuler(lLowerLeg, 0.10, 0, 0, 10, dt);
+          this.dampBoneEuler(rLowerLeg, 0.05, 0, 0, 10, dt);
           this.dampBoneEuler(lFoot, -0.04, 0.03, 0, 10, dt);
           this.dampBoneEuler(rFoot, -0.05, -0.03, 0, 10, dt);
         }
@@ -1104,6 +1338,7 @@ export class AnimeGirlModel {
     }
     const lGripPos = this.tmpLGripPos.set(lOffX, lOffY, lOffZ).applyQuaternion(qWep).add(wepPos);
 
+    const blend = this.allureBlend;
     if (rUpperArm && rLowerArm && rUpperArm.parent) {
       const rShoulderInRoot = rUpperArm.getWorldPosition(this.tmpVecC);
       this.root.worldToLocal(rShoulderInRoot);
@@ -1112,6 +1347,10 @@ export class AnimeGirlModel {
         rShoulderInRoot.y - 0.34,
         rShoulderInRoot.z - 0.16
       );
+      if (blend > 0.02) {
+        rGripPos.lerp(this.poseRGripPos, blend);
+        rPoleInRoot.lerp(this.poseRPolePos, blend);
+      }
 
       const rArmIK = this.solveTwoBoneIK(
         rShoulderInRoot,
@@ -1132,7 +1371,11 @@ export class AnimeGirlModel {
       rLowerArm.quaternion.copy(rArmIK.qLower);
 
       if (rHand) {
-        rHand.quaternion.setFromEuler(this.tmpEuler.set(0.15, 0, -0.18 * this.rightArmLocalSign, 'XYZ'));
+        if (blend > 0.5) {
+          rHand.quaternion.setFromEuler(this.poseRHandEuler);
+        } else {
+          rHand.quaternion.setFromEuler(this.tmpEuler.set(0.15, 0, -0.18 * this.rightArmLocalSign, 'XYZ'));
+        }
       }
     }
 
@@ -1145,6 +1388,10 @@ export class AnimeGirlModel {
         lShoulderInRoot.y - 0.36,
         lShoulderInRoot.z - 0.14
       );
+      if (blend > 0.02) {
+        lGripPos.lerp(this.poseLGripPos, blend);
+        lPoleInRoot.lerp(this.poseLPolePos, blend);
+      }
 
       const lArmIK = this.solveTwoBoneIK(
         lShoulderInRoot,
@@ -1165,7 +1412,11 @@ export class AnimeGirlModel {
       lLowerArm.quaternion.copy(lArmIK.qLower);
 
       if (lHand) {
-        lHand.quaternion.setFromEuler(this.tmpEuler.set(0.12, 0.2 * this.leftArmLocalSign, 0.15 * this.leftArmLocalSign, 'XYZ'));
+        if (blend > 0.5) {
+          lHand.quaternion.setFromEuler(this.poseLHandEuler);
+        } else {
+          lHand.quaternion.setFromEuler(this.tmpEuler.set(0.12, 0.2 * this.leftArmLocalSign, 0.15 * this.leftArmLocalSign, 'XYZ'));
+        }
       }
     }
   }
@@ -1247,6 +1498,123 @@ export class AnimeGirlModel {
     return ret;
   }
 
+  private getHeartTexture(): THREE.CanvasTexture | null {
+    if (this.cachedHeartTex) return this.cachedHeartTex;
+    if (typeof document === 'undefined') return null;
+
+    const c = document.createElement('canvas');
+    c.width = 64;
+    c.height = 64;
+    const ctx = c.getContext('2d');
+    if (!ctx) return null;
+
+    const g = ctx.createRadialGradient(32, 32, 4, 32, 32, 30);
+    g.addColorStop(0, 'rgba(255, 192, 224, 0.95)');
+    g.addColorStop(0.5, 'rgba(244, 114, 182, 0.5)');
+    g.addColorStop(1, 'rgba(244, 114, 182, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 64, 64);
+
+    ctx.fillStyle = '#ffe4f2';
+    ctx.beginPath();
+    ctx.moveTo(32, 48);
+    ctx.bezierCurveTo(10, 34, 10, 16, 23, 16);
+    ctx.bezierCurveTo(28, 16, 32, 20, 32, 23);
+    ctx.bezierCurveTo(32, 20, 36, 16, 41, 16);
+    ctx.bezierCurveTo(54, 16, 54, 34, 32, 48);
+    ctx.fill();
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    this.cachedHeartTex = tex;
+    return tex;
+  }
+
+  private emitKissParticles(localOrigin: THREE.Vector3): void {
+    const tex = this.getHeartTexture();
+    if (this.kissParticlePool.length === 0) {
+      for (let i = 0; i < 10; i++) {
+        const sp = new THREE.Sprite(
+          new THREE.SpriteMaterial({
+            map: tex,
+            color: 0xff9ec7,
+            transparent: true,
+            opacity: 0,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          })
+        );
+        sp.visible = false;
+        sp.scale.setScalar(0.14);
+        this.root.add(sp);
+        this.kissParticlePool.push({ sprite: sp, vel: new THREE.Vector3(), life: 0, maxLife: 1.2 });
+      }
+    }
+
+    let spawned = 0;
+    for (const p of this.kissParticlePool) {
+      if (p.life <= 0 && spawned < 3) {
+        spawned++;
+        p.life = 1.15 + spawned * 0.15;
+        p.maxLife = p.life;
+        p.sprite.position.set(
+          localOrigin.x + (Math.random() - 0.5) * 0.08,
+          localOrigin.y + (Math.random() - 0.5) * 0.06,
+          localOrigin.z + 0.06
+        );
+        p.vel.set((Math.random() - 0.5) * 0.18, 0.28 + Math.random() * 0.18, 0.55 + Math.random() * 0.25);
+        p.sprite.scale.setScalar(0.11 + spawned * 0.025);
+        p.sprite.visible = true;
+      }
+    }
+  }
+
+  private updateKissParticles(dt: number): void {
+    for (const p of this.kissParticlePool) {
+      if (p.life <= 0) continue;
+      p.life -= dt;
+      if (p.life <= 0) {
+        p.sprite.visible = false;
+        p.sprite.material.opacity = 0;
+        continue;
+      }
+      p.sprite.position.addScaledVector(p.vel, dt);
+      const ratio = p.life / p.maxLife;
+      p.sprite.material.opacity = Math.sin(ratio * Math.PI) * 0.92;
+      p.sprite.scale.setScalar(0.13 + (1 - ratio) * 0.12);
+    }
+  }
+
+  private updateLookAt(dt: number, state: CharacterAnimationState): void {
+    const vrm = this.currentVrm;
+    if (!vrm) return;
+
+    const wantEye = Boolean(state.cameraWorldPos && (state.isShowcase || this.allureBlend > 0.18));
+    let targetYaw = 0;
+    let targetPitch = 0;
+
+    if (wantEye && state.cameraWorldPos) {
+      this.tmpVecA.copy(state.cameraWorldPos);
+      this.root.worldToLocal(this.tmpVecA);
+      if (this.tmpVecA.z > -0.25) {
+        vrm.lookAt?.lookAt(state.cameraWorldPos);
+        targetYaw = THREE.MathUtils.clamp(Math.atan2(this.tmpVecA.x, Math.max(0.35, this.tmpVecA.z)) * 0.48, -0.42, 0.42);
+        targetPitch = THREE.MathUtils.clamp((1.48 - this.tmpVecA.y) * 0.22, -0.22, 0.22);
+      } else {
+        this.root.localToWorld(this.tmpVecB.set(0, 1.48, 3.5));
+        vrm.lookAt?.lookAt(this.tmpVecB);
+      }
+    } else if (vrm.lookAt) {
+      this.root.localToWorld(this.tmpVecB.set(0, 1.48, 3.5));
+      vrm.lookAt.lookAt(this.tmpVecB);
+    }
+
+    const lerpK = 1 - Math.exp(-8 * dt);
+    this.lastHeadCamYaw = THREE.MathUtils.lerp(this.lastHeadCamYaw, targetYaw, lerpK);
+    this.lastHeadCamPitch = THREE.MathUtils.lerp(this.lastHeadCamPitch, targetPitch, lerpK);
+  }
+
   private updateExpressions(dt: number, state: CharacterAnimationState): void {
     if (!this.currentVrm?.expressionManager) return;
     const em = this.currentVrm.expressionManager;
@@ -1260,22 +1628,43 @@ export class AnimeGirlModel {
         this.nextBlinkTime = 2.2 + Math.random() * 3.4;
       }
     }
-    const targetBlink = this.isBlinking ? 1.0 : 0.0;
+
+    const pose = this.activePose;
+    const inPose = this.isShowingPose(state);
+    const winkPulse =
+      inPose && pose === 'hip_wink'
+        ? (this.animTimer % 2.8) < 0.42
+          ? 0.96
+          : 0.0
+        : inPose && pose === 'blow_kiss' && (this.animTimer * 0.42) % 1 > 0.35 && (this.animTimer * 0.42) % 1 < 0.72
+          ? 0.94
+          : 0.0;
+
+    const targetBlink = winkPulse > 0.2 ? 0.0 : this.isBlinking ? 1.0 : 0.0;
     this.blinkWeight = THREE.MathUtils.lerp(this.blinkWeight, targetBlink, 1 - Math.exp(-32 * dt));
     em.setValue('blink', this.blinkWeight);
 
     const targetAngry = state.isShooting ? 0.36 : state.isAiming || state.isSliding ? 0.22 : 0.0;
-    const targetAa = state.isShooting ? 0.14 : state.isSprinting ? 0.06 : 0.0;
-    const targetHappy = state.isInspecting ? 0.45 : state.isShooting || state.isAiming ? 0.0 : 0.24;
+    const kissLipPhase = inPose && pose === 'blow_kiss' && (this.animTimer * 0.42) % 1 > 0.25 && (this.animTimer * 0.42) % 1 < 0.65;
+    const targetOh = kissLipPhase ? 0.65 : 0.0;
+    const targetAa = state.isShooting ? 0.14 : state.isSprinting ? 0.06 : inPose && pose === 'hair_flip' ? 0.12 : 0.0;
+    const targetRelaxed = inPose && (pose === 'hair_flip' || pose === 'glamour_crouch' || pose === 'auto') ? 0.38 : 0.0;
+    const targetHappy = state.isInspecting || inPose ? 0.56 : state.isShooting || state.isAiming ? 0.0 : 0.24;
 
-    const exprLerp = 1 - Math.exp(-10 * dt);
+    const exprLerp = 1 - Math.exp(-12 * dt);
     this.exprAngry = THREE.MathUtils.lerp(this.exprAngry, targetAngry, exprLerp);
     this.exprAa = THREE.MathUtils.lerp(this.exprAa, targetAa, exprLerp);
     this.exprHappy = THREE.MathUtils.lerp(this.exprHappy, targetHappy, exprLerp);
+    this.exprWinkR = THREE.MathUtils.lerp(this.exprWinkR, winkPulse, 1 - Math.exp(-26 * dt));
+    this.exprRelaxed = THREE.MathUtils.lerp(this.exprRelaxed, targetRelaxed, exprLerp);
+    this.exprOh = THREE.MathUtils.lerp(this.exprOh, targetOh, exprLerp);
 
     em.setValue('angry', this.exprAngry);
     em.setValue('aa', this.exprAa);
     em.setValue('happy', this.exprHappy);
+    em.setValue('blinkRight', this.exprWinkR);
+    em.setValue('relaxed', this.exprRelaxed);
+    em.setValue('oh', this.exprOh);
     em.setValue('surprised', 0.0);
   }
 }

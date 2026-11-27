@@ -314,7 +314,8 @@
           <div class="guide-item"><span class="key">Q 键</span> 女武神 EMP 磁暴脉冲</div>
           <div class="guide-item"><span class="key">E 键</span> 超频子弹时间 (时空停滞)</div>
           <div class="guide-item"><span class="key">G 键</span> 发射极低温冰球 (急冻大范围敌人)</div>
-          <div class="guide-item"><span class="key">F / ALT</span> 360° 自由环视 (第三人称下欣赏全貌)</div>
+          <div class="guide-item"><span class="key">F / ALT</span> 360° 自由环视（滚轮拉近赏鉴特写）</div>
+          <div class="guide-item"><span class="key">H 键</span> 切换女武神魅惑摆拍姿势 (4套)</div>
           <div class="guide-item"><span class="key">V 键</span> 一/三人称自由切换 (FPS / TPS)</div>
           <div class="guide-item"><span class="key">U 键</span> 切换美少女 (赛博哥特双马尾 / 清纯甜美短发)</div>
           <div class="guide-item"><span class="key">K 键</span> 切换黑丝款式 (连裤透肉 / 过膝绝对领域)</div>
@@ -469,6 +470,24 @@
           <button id="pvp-rematch-btn" class="start-btn" style="flex:1;">再来一局 BO13</button>
           <button id="pvp-back-menu-btn" class="start-btn shop-close-btn" style="flex:1; margin-top:0;">返回模式菜单</button>
         </div>
+      </div>
+    </div>
+
+    <!-- 美少女右侧赏鉴与摆拍控制条（开场菜单及局内 [F] 自由赏鉴时悬浮于右下） -->
+    <div id="showcase-dock">
+      <div class="sd-group">
+        <span class="sd-tag">魅惑姿态 [H]</span>
+        <button type="button" class="sd-btn" data-pose="auto">S曲待机</button>
+        <button type="button" class="sd-btn active" data-pose="hip_wink">叉腰Wink</button>
+        <button type="button" class="sd-btn" data-pose="hair_flip">撩发伸展</button>
+        <button type="button" class="sd-btn" data-pose="glamour_crouch">展腿半蹲</button>
+        <button type="button" class="sd-btn" data-pose="blow_kiss">飞吻翘脚</button>
+      </div>
+      <div class="sd-group sd-looks">
+        <button type="button" class="sd-btn" id="sd-btn-avatar">换装 [U]</button>
+        <button type="button" class="sd-btn" id="sd-btn-stocking">黑丝 [K]</button>
+        <button type="button" class="sd-btn" id="sd-btn-denier">透肉 [L]</button>
+        <button type="button" class="sd-btn" id="sd-btn-wings">光翼 [O]</button>
       </div>
     </div>
 
