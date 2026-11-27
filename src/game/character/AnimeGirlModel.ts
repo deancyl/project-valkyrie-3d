@@ -99,6 +99,7 @@ export class AnimeGirlModel {
   private leftLowerLen = 0.24;
   private rightArmLocalSign = 1; // VRM 0.x 右臂局部沿 +X，VRM 1.0 沿 -X
   private leftArmLocalSign = -1; // VRM 0.x 左臂局部沿 -X，VRM 1.0 沿 +X
+  private boneForwardSign = -1; // VRM 0.x 经 rotateVRM0 后归一化骨骼局部 -Z 为正面 (-1)，VRM 1.0 为 +1
 
   // 眨眼与战斗微表情
   private blinkTimer = 0;
@@ -594,6 +595,14 @@ export class AnimeGirlModel {
     const h = vrm.humanoid;
     if (!h) return;
 
+    const hips = h.getNormalizedBoneNode('hips');
+    const hipsParent = hips?.parent ?? vrm.scene;
+    const invQ = hipsParent.getWorldQuaternion(new THREE.Quaternion()).invert();
+    const rootFwdInBone = new THREE.Vector3(0, 0, 1)
+      .transformDirection(this.root.matrixWorld)
+      .applyQuaternion(invQ);
+    this.boneForwardSign = rootFwdInBone.z >= 0 ? 1 : -1;
+
     const rU = h.getNormalizedBoneNode('rightUpperArm');
     const rL = h.getNormalizedBoneNode('rightLowerArm');
     const rH = h.getNormalizedBoneNode('rightHand');
@@ -630,7 +639,9 @@ export class AnimeGirlModel {
         this.leftLowerLen = d2;
       }
     }
-    console.log(`[ValkyrieVRM] Arm local signs -> R:${this.rightArmLocalSign}, L:${this.leftArmLocalSign}`);
+    console.log(
+      `[ValkyrieVRM] Arm signs -> R:${this.rightArmLocalSign}, L:${this.leftArmLocalSign}, boneFwd:${this.boneForwardSign}`
+    );
   }
 
   private cacheSpringBoneGravity(vrm: VRM): void {
@@ -733,6 +744,10 @@ export class AnimeGirlModel {
     this.fallbackGroup.add(mesh);
   }
 
+  /**
+   * 以统一标准人物空间 (+Z=正前方, +X=左侧, +Y=上方) 驱动骨骼欧拉角，
+   * 自动按 boneForwardSign (-1 对应 VRM 0.x 绕Y旋转180°共轭 / +1 对应 VRM 1.0) 映射至归一化骨骼局部系
+   */
   private dampBoneEuler(
     bone: THREE.Object3D | null | undefined,
     x: number,
@@ -742,7 +757,8 @@ export class AnimeGirlModel {
     dt: number
   ): void {
     if (!bone) return;
-    this.tmpEuler.set(x, y, z, 'XYZ');
+    const s = this.boneForwardSign;
+    this.tmpEuler.set(x * s, y, z * s, 'XYZ');
     this.tmpQuatA.setFromEuler(this.tmpEuler);
     const alpha = 1 - Math.exp(-speed * dt);
     bone.quaternion.slerp(this.tmpQuatA, alpha);
@@ -820,9 +836,9 @@ export class AnimeGirlModel {
         const crawlRoll = state.isMoving ? Math.sin(this.walkPhase) * 0.09 : 0;
         this.dampBoneEuler(hips, 0.02, 0, crawlRoll, 14, dt);
       }
-      this.dampBoneEuler(spine, -0.45 + state.lookPitch * 0.2, 0, 0, 14, dt);
-      this.dampBoneEuler(chest, -0.48 + state.lookPitch * 0.25, 0, 0, 14, dt);
-      this.dampBoneEuler(head, -0.42 + state.lookPitch * 0.35, 0, 0, 14, dt);
+      this.dampBoneEuler(spine, -0.45 - state.lookPitch * 0.2, 0, 0, 14, dt);
+      this.dampBoneEuler(chest, -0.48 - state.lookPitch * 0.25, 0, 0, 14, dt);
+      this.dampBoneEuler(head, -0.42 - state.lookPitch * 0.35, 0, 0, 14, dt);
 
       const crawlL = state.isMoving ? Math.sin(this.walkPhase) * 0.36 : 0;
       const crawlR = state.isMoving ? Math.sin(this.walkPhase + Math.PI) * 0.36 : 0;
@@ -872,9 +888,9 @@ export class AnimeGirlModel {
           hips.position.y = THREE.MathUtils.lerp(hips.position.y, this.initialHipsY - 0.36, smoothFast);
           this.dampBoneEuler(hips, -0.26, -0.16, 0.06, 15, dt);
         }
-        this.dampBoneEuler(spine, 0.42 + state.lookPitch * 0.25 - this.recoilOffset, 0.14, -0.06, 15, dt);
-        this.dampBoneEuler(chest, state.lookPitch * 0.22 - this.recoilKickPos * 0.35, 0.06, 0, 16, dt);
-        this.dampBoneEuler(head, state.lookPitch * 0.35 - 0.12, 0.05, -0.04, 16, dt);
+        this.dampBoneEuler(spine, 0.42 - state.lookPitch * 0.25 - this.recoilOffset, 0.14, -0.06, 15, dt);
+        this.dampBoneEuler(chest, -state.lookPitch * 0.22 - this.recoilKickPos * 0.35, 0.06, 0, 16, dt);
+        this.dampBoneEuler(head, -state.lookPitch * 0.35 - 0.12, 0.05, -0.04, 16, dt);
 
         this.dampBoneEuler(rUpperLeg, -0.72, -0.05, -0.04, 16, dt);
         this.dampBoneEuler(rLowerLeg, 0.18, 0, 0, 16, dt);
@@ -884,30 +900,31 @@ export class AnimeGirlModel {
         this.dampBoneEuler(lLowerLeg, 1.65, 0, 0, 16, dt);
         this.dampBoneEuler(lFoot, 0.15, 0, 0, 16, dt);
       } else if (stance === 'crouch' || state.isCrouching) {
-        // 现代战争低姿战术蹲伏 (保持膝盖自然外展与足底贴合，杜绝内八与膝盖穿模)
+        // 现代战争低姿战术蹲伏 (保持双膝自然前顶外展与足底贴地，杜绝内八或后折)
         const crouchBob = state.isMoving ? Math.sin(this.walkPhase * 2) * 0.014 : 0;
         if (hips) {
-          hips.position.y = THREE.MathUtils.lerp(hips.position.y, this.initialHipsY - 0.26 + crouchBob, smoothFast);
+          hips.position.y = THREE.MathUtils.lerp(hips.position.y, this.initialHipsY - 0.28 + crouchBob, smoothFast);
           this.dampBoneEuler(hips, -0.1, -0.06, 0.03, 14, dt);
         }
         const recoilChestKick = this.recoilKickPos * 0.4;
-        this.dampBoneEuler(spine, 0.22 + state.lookPitch * 0.3 - this.recoilOffset, 0.08, -0.03, 14, dt);
-        this.dampBoneEuler(chest, -0.04 + state.lookPitch * 0.22 - recoilChestKick, 0.04, 0, 16, dt);
-        this.dampBoneEuler(head, state.lookPitch * 0.35 - 0.05, -0.03, 0, 14, dt);
+        this.dampBoneEuler(spine, 0.22 - state.lookPitch * 0.3 - this.recoilOffset, 0.08, -0.03, 14, dt);
+        this.dampBoneEuler(chest, -0.04 - state.lookPitch * 0.22 - recoilChestKick, 0.04, 0, 16, dt);
+        this.dampBoneEuler(head, -state.lookPitch * 0.35 - 0.05, -0.03, 0, 14, dt);
 
         const step = state.isMoving ? Math.sin(this.walkPhase) * 0.26 : 0;
-        const lThigh = -0.82 + step;
-        const rThigh = -0.66 - step;
-        const lKnee = Math.max(0.25, 1.38 - step * 0.45);
-        const rKnee = Math.max(0.25, 1.22 + step * 0.45);
-        this.dampBoneEuler(lUpperLeg, lThigh, 0.08, 0.07, 16, dt);
-        this.dampBoneEuler(rUpperLeg, rThigh, -0.08, -0.07, 16, dt);
+        const lThigh = -0.88 + step;
+        const rThigh = -0.72 - step;
+        const lKnee = Math.max(0.3, 1.42 - step * 0.45);
+        const rKnee = Math.max(0.3, 1.28 + step * 0.45);
+        this.dampBoneEuler(lUpperLeg, lThigh, 0.1, 0.09, 16, dt);
+        this.dampBoneEuler(rUpperLeg, rThigh, -0.1, -0.09, 16, dt);
         this.dampBoneEuler(lLowerLeg, lKnee, 0, 0, 16, dt);
         this.dampBoneEuler(rLowerLeg, rKnee, 0, 0, 16, dt);
-        this.dampBoneEuler(lFoot, -(lThigh + lKnee) * 0.72, 0, 0, 16, dt);
-        this.dampBoneEuler(rFoot, -(rThigh + rKnee) * 0.72, 0, 0, 16, dt);
+        this.dampBoneEuler(lFoot, -(lThigh + lKnee) * 0.78, 0, 0, 16, dt);
+        this.dampBoneEuler(rFoot, -(rThigh + rKnee) * 0.78, 0, 0, 16, dt);
       } else {
         // 常规站立 / 疾跑 / 瞄准移动 (解剖学正确步态与平稳站姿)
+        let hipRollStd = 0;
         if (hips) {
           if (state.isMoving) {
             const bobAmp = state.isSprinting ? 0.026 : 0.018;
@@ -918,6 +935,7 @@ export class AnimeGirlModel {
             const hipYaw = Math.sin(this.walkPhase) * swayAmp;
             const hipRoll = Math.cos(this.walkPhase) * (swayAmp * 0.55);
             const hipPitch = -0.04 + Math.abs(Math.sin(this.walkPhase)) * 0.02;
+            hipRollStd = hipRoll;
             this.dampBoneEuler(hips, hipPitch, hipYaw, hipRoll, 16, dt);
           } else {
             const breathe = Math.sin(this.animTimer * 2.1) * 0.005;
@@ -925,18 +943,19 @@ export class AnimeGirlModel {
 
             const idleHipYaw = state.isAiming ? -0.08 : 0.05;
             const idleHipRoll = state.isAiming ? 0.025 : 0.038;
+            hipRollStd = idleHipRoll;
             this.dampBoneEuler(hips, -0.04, idleHipYaw, idleHipRoll, 10, dt);
           }
         }
 
         const sprintLean = state.isSprinting ? 0.22 : state.isAiming ? 0.07 : 0.04;
-        const spineCompZ = hips ? -hips.rotation.z * 0.75 : 0;
+        const spineCompZ = -hipRollStd * 0.75;
         const spineCompY = state.isAiming ? 0.1 : state.isMoving ? -Math.sin(this.walkPhase) * 0.07 : -0.05;
         const recoilChestKick = this.recoilKickPos * 0.48;
 
         this.dampBoneEuler(
           spine,
-          sprintLean + state.lookPitch * 0.34 - this.recoilOffset - recoilChestKick * 0.5,
+          sprintLean - state.lookPitch * 0.34 - this.recoilOffset - recoilChestKick * 0.5,
           spineCompY,
           spineCompZ,
           14,
@@ -944,7 +963,7 @@ export class AnimeGirlModel {
         );
         this.dampBoneEuler(
           chest,
-          -0.05 + state.lookPitch * 0.22 - recoilChestKick,
+          -0.05 - state.lookPitch * 0.22 - recoilChestKick,
           state.isAiming ? 0.05 : 0,
           0,
           16,
@@ -952,7 +971,7 @@ export class AnimeGirlModel {
         );
         this.dampBoneEuler(
           head,
-          state.lookPitch * 0.35 + recoilChestKick * 0.35,
+          -state.lookPitch * 0.35 + recoilChestKick * 0.35,
           state.isAiming ? -0.04 : 0,
           state.isAiming ? -0.03 : Math.sin(this.animTimer * 1.4) * 0.03,
           14,
