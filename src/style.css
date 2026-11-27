@@ -2152,3 +2152,80 @@ body {
   padding: 11px 38px;
   font-size: 1.02rem;
 }
+
+/* PVP 3D 世界投影标：存活队友头顶蓝标、A/B 包点定位标与 C4 告警标 */
+#pvp-world-markers {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 12;
+  overflow: hidden;
+}
+
+.pvp-wm-item {
+  position: absolute;
+  top: 0;
+  left: 0;
+  will-change: transform;
+  transform: translate3d(-999px, -999px, 0);
+  pointer-events: none;
+  user-select: none;
+}
+
+.pvp-wm-mate {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(56, 189, 248, 0.65);
+  color: #7dd3fc;
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-shadow: 0 1px 2px #000;
+}
+
+.pvp-wm-bar {
+  width: 38px;
+  height: 3px;
+  background: rgba(15, 23, 42, 0.9);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.pvp-wm-bar > span {
+  display: block;
+  height: 100%;
+  background: #38bdf8;
+}
+
+.pvp-wm-site {
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: rgba(15, 23, 42, 0.56);
+  border: 1px solid rgba(251, 191, 36, 0.65);
+  color: #fde68a;
+  font-family: 'Orbitron', sans-serif;
+  font-size: 0.72rem;
+  font-weight: 800;
+  opacity: 0.82;
+}
+
+.pvp-wm-site.site-b {
+  border-color: rgba(56, 189, 248, 0.65);
+  color: #bae6fd;
+}
+
+.pvp-wm-c4 {
+  padding: 3px 9px;
+  border-radius: 4px;
+  background: rgba(127, 29, 29, 0.88);
+  border: 1px solid #f87171;
+  color: #fecaca;
+  font-family: 'Orbitron', sans-serif;
+  font-size: 0.74rem;
+  font-weight: 800;
+  box-shadow: 0 0 12px rgba(239, 68, 68, 0.65);
+}

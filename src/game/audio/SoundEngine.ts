@@ -49,11 +49,21 @@ export class SoundEngine {
   }
 
   /**
-   * 现代战争 / 孤岛惊魂 5 多层实弹枪声合成 (含瞬态爆裂 + 枪机机械 + 室外山谷尾音)
+   * 现代战争 / 孤岛惊魂 5 多层实弹枪声合成 (含瞬态爆裂 + 枪机机械 + 山谷尾音 + 可选距离衰减)
    */
-  public playGunshot(type: 'ar' | 'sg' | 'railgun' | 'plasma' | 'pistol' | 'smg'): void {
+  public playGunshot(
+    type: 'ar' | 'sg' | 'railgun' | 'plasma' | 'pistol' | 'smg',
+    volumeScale = 1.0
+  ): void {
     if (!this.ctx || !this.sfxGain || this.isMuted) return;
     const now = this.ctx.currentTime;
+    const scale = Math.max(0.05, Math.min(1.0, volumeScale));
+    let outNode: GainNode = this.sfxGain;
+    if (scale < 0.99) {
+      outNode = this.ctx.createGain();
+      outNode.gain.setValueAtTime(scale, now);
+      outNode.connect(this.sfxGain);
+    }
 
     switch (type) {
       case 'ar': {
@@ -66,7 +76,7 @@ export class SoundEngine {
         punchGain.gain.setValueAtTime(0.95, now);
         punchGain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
         punch.connect(punchGain);
-        punchGain.connect(this.sfxGain);
+        punchGain.connect(outNode);
         punch.start(now);
         punch.stop(now + 0.08);
 
@@ -82,14 +92,14 @@ export class SoundEngine {
         crackGain.gain.exponentialRampToValueAtTime(0.008, now + 0.09);
         crack.connect(crackFilter);
         crackFilter.connect(crackGain);
-        crackGain.connect(this.sfxGain);
+        crackGain.connect(outNode);
         crack.start(now);
         crack.stop(now + 0.09);
 
         // 山谷室外尾音回响
-        this.playOutdoorTail(now + 0.035, 0.22, 950, 0.22);
+        this.playOutdoorTail(now + 0.035, 0.22, 950, 0.22, outNode);
         // 枪机机械声
-        this.playClick(now + 0.025, 3400, 0.02, 0.16);
+        this.playClick(now + 0.025, 3400, 0.02, 0.16, outNode);
         break;
       }
 
@@ -103,7 +113,7 @@ export class SoundEngine {
         boomGain.gain.setValueAtTime(1.35, now);
         boomGain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
         boom.connect(boomGain);
-        boomGain.connect(this.sfxGain);
+        boomGain.connect(outNode);
         boom.start(now);
         boom.stop(now + 0.26);
 
@@ -118,14 +128,14 @@ export class SoundEngine {
         blastGain.gain.exponentialRampToValueAtTime(0.01, now + 0.24);
         blast.connect(filter);
         filter.connect(blastGain);
-        blastGain.connect(this.sfxGain);
+        blastGain.connect(outNode);
         blast.start(now);
         blast.stop(now + 0.24);
 
-        this.playOutdoorTail(now + 0.05, 0.36, 720, 0.32);
+        this.playOutdoorTail(now + 0.05, 0.36, 720, 0.32, outNode);
         // 泵动拉栓 ch-chk
-        this.playClick(now + 0.22, 1600, 0.035, 0.28);
-        this.playClick(now + 0.31, 2100, 0.04, 0.32);
+        this.playClick(now + 0.22, 1600, 0.035, 0.28, outNode);
+        this.playClick(now + 0.31, 2100, 0.04, 0.32, outNode);
         break;
       }
 
@@ -139,7 +149,7 @@ export class SoundEngine {
         subGain.gain.setValueAtTime(1.4, now);
         subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
         sub.connect(subGain);
-        subGain.connect(this.sfxGain);
+        subGain.connect(outNode);
         sub.start(now);
         sub.stop(now + 0.38);
 
@@ -154,15 +164,15 @@ export class SoundEngine {
         crackGain.gain.exponentialRampToValueAtTime(0.005, now + 0.3);
         crack.connect(hp);
         hp.connect(crackGain);
-        crackGain.connect(this.sfxGain);
+        crackGain.connect(outNode);
         crack.start(now);
         crack.stop(now + 0.3);
 
-        this.playOutdoorTail(now + 0.06, 0.55, 650, 0.42);
+        this.playOutdoorTail(now + 0.06, 0.55, 650, 0.42, outNode);
         // 狙击步枪拉栓退壳声
-        this.playClick(now + 0.42, 1800, 0.035, 0.25);
-        this.playClick(now + 0.54, 1300, 0.04, 0.25);
-        this.playClick(now + 0.68, 2200, 0.035, 0.3);
+        this.playClick(now + 0.42, 1800, 0.035, 0.25, outNode);
+        this.playClick(now + 0.54, 1300, 0.04, 0.25, outNode);
+        this.playClick(now + 0.68, 2200, 0.035, 0.3, outNode);
         break;
       }
 
@@ -176,7 +186,7 @@ export class SoundEngine {
         gain.gain.setValueAtTime(1.15, now);
         gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
         thump.connect(gain);
-        gain.connect(this.sfxGain);
+        gain.connect(outNode);
         thump.start(now);
         thump.stop(now + 0.18);
 
@@ -191,7 +201,7 @@ export class SoundEngine {
         popGain.gain.exponentialRampToValueAtTime(0.01, now + 0.11);
         pop.connect(bp);
         bp.connect(popGain);
-        popGain.connect(this.sfxGain);
+        popGain.connect(outNode);
         pop.start(now);
         pop.stop(now + 0.11);
         break;
@@ -209,10 +219,10 @@ export class SoundEngine {
         g.gain.exponentialRampToValueAtTime(0.005, now + 0.065);
         crack.connect(bp);
         bp.connect(g);
-        g.connect(this.sfxGain);
+        g.connect(outNode);
         crack.start(now);
         crack.stop(now + 0.065);
-        this.playClick(now + 0.018, 3800, 0.015, 0.14);
+        this.playClick(now + 0.018, 3800, 0.015, 0.14, outNode);
         break;
       }
 
@@ -228,17 +238,23 @@ export class SoundEngine {
         g.gain.exponentialRampToValueAtTime(0.008, now + 0.06);
         bark.connect(bp);
         bp.connect(g);
-        g.connect(this.sfxGain);
+        g.connect(outNode);
         bark.start(now);
         bark.stop(now + 0.06);
-        this.playOutdoorTail(now + 0.02, 0.14, 780, 0.12);
+        this.playOutdoorTail(now + 0.02, 0.14, 780, 0.12, outNode);
         break;
       }
     }
   }
 
-  private playOutdoorTail(startTime: number, duration: number, cutoff: number, volume: number): void {
-    if (!this.ctx || !this.sfxGain) return;
+  private playOutdoorTail(
+    startTime: number,
+    duration: number,
+    cutoff: number,
+    volume: number,
+    dest: AudioNode | null = this.sfxGain
+  ): void {
+    if (!this.ctx || !dest) return;
     const tail = this.ctx.createBufferSource();
     tail.buffer = this.createNoiseBuffer(duration);
     const lp = this.ctx.createBiquadFilter();
@@ -250,7 +266,7 @@ export class SoundEngine {
     g.gain.exponentialRampToValueAtTime(0.002, startTime + duration);
     tail.connect(lp);
     lp.connect(g);
-    g.connect(this.sfxGain);
+    g.connect(dest);
     tail.start(startTime);
     tail.stop(startTime + duration);
   }
@@ -468,8 +484,14 @@ export class SoundEngine {
     this.playClick(this.ctx.currentTime, 920, 0.03, 0.5);
   }
 
-  private playClick(time: number, freq: number, duration: number, volume: number): void {
-    if (!this.ctx || !this.sfxGain) return;
+  private playClick(
+    time: number,
+    freq: number,
+    duration: number,
+    volume: number,
+    dest: AudioNode | null = this.sfxGain
+  ): void {
+    if (!this.ctx || !dest) return;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
     osc.type = 'triangle';
@@ -478,7 +500,7 @@ export class SoundEngine {
     gain.gain.setValueAtTime(volume, time);
     gain.gain.exponentialRampToValueAtTime(0.001, time + duration);
     osc.connect(gain);
-    gain.connect(this.sfxGain);
+    gain.connect(dest);
     osc.start(time);
     osc.stop(time + duration);
   }

@@ -395,6 +395,7 @@
     </div>
 
     <div id="pvp-killfeed" style="display: none;"></div>
+    <div id="pvp-world-markers" style="display: none;"></div>
 
     <div id="pvp-action-bar" style="display: none;">
       <div id="pvp-action-text">长按 [E] 键安装 C4 炸弹</div>
@@ -427,15 +428,15 @@
           <div class="pvp-buy-wallet">当前资金: <b id="pvp-buy-money">$800</b></div>
         </div>
         <div class="pvp-buy-grid">
-          <button class="pvp-buy-btn" data-buy="smg"><span class="pb-name">UMP-45 冲锋枪</span><span class="pb-cost">$1200</span><span class="pb-sub">高机动 · 击杀赏金 $600</span></button>
-          <button class="pvp-buy-btn" data-buy="sg"><span class="pb-name">M870 破门霰弹</span><span class="pb-cost">$1500</span><span class="pb-sub">近战威力 · 击杀赏金 $900</span></button>
-          <button class="pvp-buy-btn" data-buy="ar"><span class="pb-name">M4A1 / AK 主力步枪</span><span class="pb-cost">$2700</span><span class="pb-sub">全距离对枪核心步枪</span></button>
-          <button class="pvp-buy-btn" data-buy="railgun"><span class="pb-name">AX-50 狙击步枪 (AWP)</span><span class="pb-cost">$4750</span><span class="pb-sub">中路双门架点穿甲一枪</span></button>
-          <button class="pvp-buy-btn" data-buy="armor"><span class="pb-name">全甲防弹衣 + 头盔</span><span class="pb-cost">$1000</span><span class="pb-sub">减免 38% 躯干/手枪爆头伤</span></button>
-          <button class="pvp-buy-btn" data-buy="defuse_kit"><span class="pb-name">CT 拆弹钳 (Defuse Kit)</span><span class="pb-cost">$400</span><span class="pb-sub">拆弹耗时 7.0s → 3.5s</span></button>
-          <button class="pvp-buy-btn" data-buy="smoke"><span class="pb-name">烟雾弹 [4]</span><span class="pb-cost">$300</span><span class="pb-sub">15s 浓烟封锁 AI 与视野</span></button>
-          <button class="pvp-buy-btn" data-buy="flash"><span class="pb-name">闪光震撼弹 [5]</span><span class="pb-cost">$200</span><span class="pb-sub">致盲直视敌军 2.6s</span></button>
-          <button class="pvp-buy-btn" data-buy="he"><span class="pb-name">M67 高爆手雷 [6]</span><span class="pb-cost">$300</span><span class="pb-sub">范围内掩体后衰减破片杀伤</span></button>
+          <button class="pvp-buy-btn" data-buy="smg"><span class="pb-name">[1] UMP-45 冲锋枪</span><span class="pb-cost">$1200</span><span class="pb-sub">高机动 · 击杀赏金 $600</span></button>
+          <button class="pvp-buy-btn" data-buy="sg"><span class="pb-name">[2] M870 破门霰弹</span><span class="pb-cost">$1500</span><span class="pb-sub">近战威力 · 击杀赏金 $900</span></button>
+          <button class="pvp-buy-btn" data-buy="ar"><span class="pb-name">[3] M4A1 / AK 主力步枪</span><span class="pb-cost">$2700</span><span class="pb-sub">全距离对枪核心步枪</span></button>
+          <button class="pvp-buy-btn" data-buy="railgun"><span class="pb-name">[4] AX-50 狙击步枪 (AWP)</span><span class="pb-cost">$4750</span><span class="pb-sub">中路双门架点穿甲一枪</span></button>
+          <button class="pvp-buy-btn" data-buy="armor"><span class="pb-name">[5] 全甲防弹衣 + 头盔</span><span class="pb-cost">$1000</span><span class="pb-sub">减免 38% 躯干/手枪爆头伤</span></button>
+          <button class="pvp-buy-btn" data-buy="defuse_kit"><span class="pb-name">[6] CT 拆弹钳 (Defuse Kit)</span><span class="pb-cost">$400</span><span class="pb-sub">拆弹耗时 7.0s → 3.5s</span></button>
+          <button class="pvp-buy-btn" data-buy="smoke"><span class="pb-name">[7] 烟雾弹 (实战 [4])</span><span class="pb-cost">$300</span><span class="pb-sub">15s 浓烟封锁 AI 与视野</span></button>
+          <button class="pvp-buy-btn" data-buy="flash"><span class="pb-name">[8] 闪光震撼弹 (实战 [5])</span><span class="pb-cost">$200</span><span class="pb-sub">致盲直视敌军 2.6s</span></button>
+          <button class="pvp-buy-btn" data-buy="he"><span class="pb-name">[9] M67 高爆手雷 (实战 [6])</span><span class="pb-cost">$300</span><span class="pb-sub">范围内掩体后衰减破片杀伤</span></button>
         </div>
         <button id="pvp-buy-close-btn" class="start-btn shop-close-btn">完成购买 · 返回对局 [B / ESC]</button>
       </div>

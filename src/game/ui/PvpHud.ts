@@ -1,4 +1,8 @@
+import * as THREE from 'three';
+import type { BombDefusalMap } from '../pvp/BombDefusalMap';
 import { PVP_BUY_ITEMS, PvpActorSnapshot, PvpBuyItemId, PvpMatchSnapshot, TeamSide } from '../pvp/PvpTypes';
+
+const BUY_KEY_ORDER: PvpBuyItemId[] = ['smg', 'sg', 'ar', 'railgun', 'armor', 'defuse_kit', 'smoke', 'flash', 'he'];
 
 export class PvpHud {
   private topBar = document.getElementById('pvp-scoreboard-top');
@@ -10,6 +14,7 @@ export class PvpHud {
   private roundBadgeEl = document.getElementById('pvp-round-badge');
 
   private killFeedEl = document.getElementById('pvp-killfeed');
+  private worldMarkersEl = document.getElementById('pvp-world-markers');
   private actionBarEl = document.getElementById('pvp-action-bar');
   private actionTextEl = document.getElementById('pvp-action-text');
   private actionFillEl = document.getElementById('pvp-action-fill');
@@ -49,11 +54,53 @@ export class PvpHud {
   private lastKillKey = '';
   private lastUtilKey = '';
   private lastTabKey = '';
+  private onBuyCallback: ((itemId: PvpBuyItemId) => { ok: boolean; reason?: string }) | null = null;
+
+  private markerPoolReady = false;
+  private mateMarkers: Array<{ el: HTMLDivElement; nameEl: HTMLSpanElement; hpFill: HTMLSpanElement }> = [];
+  private siteMarkerA: HTMLDivElement | null = null;
+  private siteMarkerB: HTMLDivElement | null = null;
+  private c4Marker: HTMLDivElement | null = null;
+  private readonly tmpProj = new THREE.Vector3();
+
+  private ensureMarkerPool(): void {
+    if (this.markerPoolReady || !this.worldMarkersEl) return;
+    this.markerPoolReady = true;
+
+    for (let i = 0; i < 4; i++) {
+      const el = document.createElement('div');
+      el.className = 'pvp-wm-item pvp-wm-mate';
+      const nameEl = document.createElement('span');
+      const bar = document.createElement('div');
+      bar.className = 'pvp-wm-bar';
+      const hpFill = document.createElement('span');
+      bar.appendChild(hpFill);
+      el.append(nameEl, bar);
+      this.worldMarkersEl.appendChild(el);
+      this.mateMarkers.push({ el, nameEl, hpFill });
+    }
+
+    const mkSite = (cls: string, label: string) => {
+      const d = document.createElement('div');
+      d.className = `pvp-wm-item pvp-wm-site ${cls}`;
+      d.textContent = label;
+      this.worldMarkersEl!.appendChild(d);
+      return d;
+    };
+    this.siteMarkerA = mkSite('site-a', 'A');
+    this.siteMarkerB = mkSite('site-b', 'B');
+
+    this.c4Marker = document.createElement('div');
+    this.c4Marker.className = 'pvp-wm-item pvp-wm-c4';
+    this.worldMarkersEl.appendChild(this.c4Marker);
+  }
 
   public setVisible(visible: boolean): void {
+    if (visible) this.ensureMarkerPool();
     if (this.topBar) this.topBar.style.display = visible ? 'flex' : 'none';
     if (this.killFeedEl) this.killFeedEl.style.display = visible ? 'flex' : 'none';
     if (this.utilHudEl) this.utilHudEl.style.display = visible ? 'flex' : 'none';
+    if (this.worldMarkersEl) this.worldMarkersEl.style.display = visible ? 'block' : 'none';
     if (!visible) {
       if (this.actionBarEl) this.actionBarEl.style.display = 'none';
       if (this.spectateBadgeEl) this.spectateBadgeEl.style.display = 'none';
@@ -72,21 +119,34 @@ export class PvpHud {
     onRematch: () => void,
     onBackToMenu: () => void
   ): void {
+    this.onBuyCallback = onBuy;
     document.querySelectorAll('.pvp-buy-btn').forEach((btn) => {
       btn.addEventListener('click', (e) => {
         const id = (e.currentTarget as HTMLElement).dataset.buy as PvpBuyItemId | undefined;
         if (!id) return;
-        const res = onBuy(id);
-        if (this.buyStatusEl) {
-          this.buyStatusEl.textContent = res.ok ? `已购买 ${PVP_BUY_ITEMS[id].name}` : res.reason || '无法购买';
-          this.buyStatusEl.style.color = res.ok ? '#4ade80' : '#f87171';
-        }
+        this.executeBuy(id);
       });
     });
 
     document.getElementById('pvp-buy-close-btn')?.addEventListener('click', onClose);
     document.getElementById('pvp-rematch-btn')?.addEventListener('click', onRematch);
     document.getElementById('pvp-back-menu-btn')?.addEventListener('click', onBackToMenu);
+  }
+
+  private executeBuy(id: PvpBuyItemId): void {
+    if (!this.onBuyCallback) return;
+    const res = this.onBuyCallback(id);
+    if (this.buyStatusEl) {
+      this.buyStatusEl.textContent = res.ok ? `已购买 ${PVP_BUY_ITEMS[id].name}` : res.reason || '无法购买';
+      this.buyStatusEl.style.color = res.ok ? '#4ade80' : '#f87171';
+    }
+  }
+
+  public tryQuickBuyByIndex(idx: number): boolean {
+    const itemId = BUY_KEY_ORDER[idx];
+    if (!itemId) return false;
+    this.executeBuy(itemId);
+    return true;
   }
 
   public setBuyMenuOpen(open: boolean, snapshot?: PvpMatchSnapshot, canBuy = true): void {
@@ -114,7 +174,7 @@ export class PvpHud {
       this.buyStatusEl.textContent = '仅可在回合冻结期或开局 21s 内出生补给区购买';
       this.buyStatusEl.style.color = '#fbbf24';
     } else if (this.buyStatusEl && !this.buyStatusEl.textContent) {
-      this.buyStatusEl.textContent = '点击或按数字快速购买 · [B / ESC] 返回战场';
+      this.buyStatusEl.textContent = '点击或按数字 [1-9] 快速购买 · [B / ESC] 返回战场';
       this.buyStatusEl.style.color = '#94a3b8';
     }
 
@@ -134,6 +194,80 @@ export class PvpHud {
       el.disabled = !canBuy || owned || local.money < cfg.cost;
       el.classList.toggle('owned', Boolean(owned));
     });
+  }
+
+  private placeProjectedMarker(
+    el: HTMLElement | null,
+    worldX: number,
+    worldY: number,
+    worldZ: number,
+    camera: THREE.Camera
+  ): boolean {
+    if (!el) return false;
+    this.tmpProj.set(worldX, worldY, worldZ).project(camera);
+    if (this.tmpProj.z > 1 || this.tmpProj.z < -1) {
+      el.style.transform = 'translate3d(-999px, -999px, 0)';
+      return false;
+    }
+    const sx = (this.tmpProj.x * 0.5 + 0.5) * window.innerWidth;
+    const sy = (-this.tmpProj.y * 0.5 + 0.5) * window.innerHeight;
+    if (sx < -40 || sx > window.innerWidth + 40 || sy < -40 || sy > window.innerHeight + 40) {
+      el.style.transform = 'translate3d(-999px, -999px, 0)';
+      return false;
+    }
+    el.style.transform = `translate3d(${(sx - el.offsetWidth * 0.5).toFixed(1)}px, ${(sy - el.offsetHeight).toFixed(1)}px, 0)`;
+    return true;
+  }
+
+  public updateWorldMarkers(
+    snap: PvpMatchSnapshot,
+    camera: THREE.Camera,
+    map: BombDefusalMap,
+    spectateTargetId?: string | null
+  ): void {
+    this.ensureMarkerPool();
+    if (!this.worldMarkersEl) return;
+
+    const mates = snap.actors.filter(
+      (a) => !a.isLocalPlayer && a.team === snap.localPlayerTeam && a.alive && a.id !== spectateTargetId
+    );
+    for (let i = 0; i < this.mateMarkers.length; i++) {
+      const m = this.mateMarkers[i];
+      const actor = mates[i];
+      if (!actor) {
+        m.el.style.transform = 'translate3d(-999px, -999px, 0)';
+        continue;
+      }
+      if (m.nameEl.textContent !== actor.name) m.nameEl.textContent = actor.name;
+      m.hpFill.style.width = `${Math.max(0, Math.min(100, actor.hp))}%`;
+      this.placeProjectedMarker(m.el, actor.pos.x, actor.pos.y + 2.15, actor.pos.z, camera);
+    }
+
+    const camPos = camera.position;
+    if (this.siteMarkerA) {
+      const dA = Math.round(camPos.distanceTo(map.sites.A.center));
+      this.siteMarkerA.textContent = `A · ${dA}m`;
+      this.placeProjectedMarker(this.siteMarkerA, map.sites.A.center.x, 3.6, map.sites.A.center.z, camera);
+    }
+    if (this.siteMarkerB) {
+      const dB = Math.round(camPos.distanceTo(map.sites.B.center));
+      this.siteMarkerB.textContent = `B · ${dB}m`;
+      this.placeProjectedMarker(this.siteMarkerB, map.sites.B.center.x, 3.6, map.sites.B.center.z, camera);
+    }
+
+    if (this.c4Marker) {
+      if (snap.plantedPos) {
+        const dC4 = Math.round(camPos.distanceTo(snap.plantedPos));
+        this.c4Marker.textContent = `C4 [${snap.plantedSite}] ${dC4}m`;
+        this.placeProjectedMarker(this.c4Marker, snap.plantedPos.x, 1.35, snap.plantedPos.z, camera);
+      } else if (snap.droppedC4Pos && snap.localPlayerTeam === 't') {
+        const dDrop = Math.round(camPos.distanceTo(snap.droppedC4Pos));
+        this.c4Marker.textContent = `C4 掉落 ${dDrop}m`;
+        this.placeProjectedMarker(this.c4Marker, snap.droppedC4Pos.x, 1.15, snap.droppedC4Pos.z, camera);
+      } else {
+        this.c4Marker.style.transform = 'translate3d(-999px, -999px, 0)';
+      }
+    }
   }
 
   public update(snap: PvpMatchSnapshot, canBuy: boolean): void {
@@ -165,7 +299,7 @@ export class PvpHud {
           this.timerEl.classList.remove('c4-urgent');
           const m = Math.floor(secLeft / 60);
           const s = `${secLeft % 60}`.padStart(2, '0');
-          this.timerEl.textContent = snap.phase === 'freeze' ? `冻结 ${secLeft}s` : `${m}:${s}`;
+          this.timerEl.textContent = snap.phase === 'freeze' ? `冻结 ${secLeft}s · [F4]开战` : `${m}:${s}`;
         }
       }
     }
@@ -196,12 +330,12 @@ export class PvpHud {
         this.actionFillEl.style.width = `${Math.min(100, snap.defuseProgress * 100)}%`;
       } else if (snap.canLocalPlant) {
         this.actionBarEl.style.display = 'flex';
-        this.actionTextEl.textContent = '长按 [E] 键安装 C4 炸弹';
+        this.actionTextEl.textContent = '长按 [E] 键原地安装 C4 炸弹';
         this.actionFillEl.style.width = '0%';
       } else if (snap.canLocalDefuse) {
         this.actionBarEl.style.display = 'flex';
         const sec = local?.hasDefuseKit ? '3.5s (有钳)' : '7.0s';
-        this.actionTextEl.textContent = `长按 [E] 键拆除 C4 (${sec})`;
+        this.actionTextEl.textContent = `长按 [E] 键原地拆除 C4 (${sec})`;
         this.actionFillEl.style.width = '0%';
       } else {
         this.actionBarEl.style.display = 'none';

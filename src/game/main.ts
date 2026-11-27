@@ -239,12 +239,14 @@ export class ValkyrieGame {
     }
 
     this.renderer.domElement.addEventListener('click', () => {
+      const pvpMatchEnded = this.gameMode === 'pvp' && this.pvpMgr?.phase === 'match_end';
       if (
         !this.isPointerLocked &&
         this.isGameStarted &&
         !this.isShopOpen &&
         !this.pvpHud.isBuyMenuOpen &&
-        !this.isPausedForUpgrade
+        !this.isPausedForUpgrade &&
+        !pvpMatchEnded
       ) {
         requestLock(false);
       }
@@ -275,6 +277,7 @@ export class ValkyrieGame {
 
     document.addEventListener('mousedown', (e) => {
       if (this.isGameOver || this.isShopOpen || this.pvpHud.isBuyMenuOpen || this.isPausedForUpgrade) return;
+      if (this.gameMode === 'pvp' && this.pvpMgr?.phase === 'match_end') return;
       if (overlay && overlay.style.display !== 'none') return;
 
       isMouseDown = true;
@@ -292,6 +295,7 @@ export class ValkyrieGame {
         this.isFiring = true;
         this.performShoot();
       } else if (e.button === 2) {
+        if (this.gameMode === 'pvp' && this.pvpMgr && !this.pvpMgr.getLocalPlayer()?.alive) return;
         if (!this.isAiming) sound.playAdsCloth();
         this.isAiming = true;
         this.weaponMgr.setLaserVisible(true);
@@ -310,7 +314,11 @@ export class ValkyrieGame {
     window.addEventListener(
       'wheel',
       (e) => {
-        if (!this.isGameStarted || this.isGameOver || this.isShopOpen || this.isPausedForUpgrade) return;
+        if (!this.isGameStarted || this.isGameOver || this.isShopOpen || this.isPausedForUpgrade || this.pvpHud.isBuyMenuOpen) return;
+        if (this.gameMode === 'pvp' && this.pvpMgr) {
+          const local = this.pvpMgr.getLocalPlayer();
+          if (!local?.alive || this.pvpMgr.phase === 'match_end') return;
+        }
         if (Math.abs(e.deltaY) > 4) {
           this.isAiming = false;
           this.weaponMgr.cycleWeapon(e.deltaY > 0 ? 1 : -1);
@@ -338,7 +346,17 @@ export class ValkyrieGame {
           this.togglePvpBuyMenu();
           return;
         }
-        if (this.pvpHud.isBuyMenuOpen) return;
+        if (this.pvpHud.isBuyMenuOpen) {
+          const digitMatch = /^(?:Digit|Numpad)([1-9])$/.exec(e.code);
+          if (digitMatch) {
+            this.pvpHud.tryQuickBuyByIndex(parseInt(digitMatch[1], 10) - 1);
+          }
+          return;
+        }
+        if (e.code === 'F4') {
+          this.pvpMgr.skipFreeze();
+          return;
+        }
 
         const local = this.pvpMgr.getLocalPlayer();
         if (e.code === 'KeyQ') {
@@ -346,14 +364,19 @@ export class ValkyrieGame {
           this.weaponMgr.quickSwap();
           return;
         }
-        if (e.code === 'Digit1' && local?.primaryWeapon) {
-          this.isAiming = false;
-          this.weaponMgr.switchWeapon(local.primaryWeapon);
+        if (e.code === 'Digit1') {
+          if (local?.primaryWeapon) {
+            this.isAiming = false;
+            this.weaponMgr.switchWeapon(local.primaryWeapon);
+          }
           return;
         }
         if (e.code === 'Digit2') {
           this.isAiming = false;
           this.weaponMgr.switchWeapon('pistol');
+          return;
+        }
+        if (e.code === 'Digit3') {
           return;
         }
         if (e.code === 'Digit4' || e.code === 'Digit5' || e.code === 'Digit6') {
@@ -420,13 +443,13 @@ export class ValkyrieGame {
           this.player.triggerSlideJump(this.gameFeel, this.dropSys, () => {
             this.hud.showKillBanner('SLIDE JUMP!', '战术滑铲跃起 · 保持火力压制!', false);
           });
-        } else if (!this.player.tryStartTraversal(this.camCtrl.yaw, this.arena, this.gameFeel)) {
-          this.player.triggerJump(this.keys, this.camCtrl.yaw, this.arena, this.heroine.root, this.gameFeel);
+        } else if (!this.player.tryStartTraversal(this.camCtrl.yaw, this.activeMap, this.gameFeel)) {
+          this.player.triggerJump(this.keys, this.camCtrl.yaw, this.activeMap, this.heroine.root, this.gameFeel);
         }
       }
 
       if (e.code === 'KeyZ' && !this.player.isSliding && this.player.traversalType === 'none') {
-        this.player.toggleProne(this.arena);
+        this.player.toggleProne(this.activeMap);
       }
 
       if (e.code === 'KeyC' && !this.player.isSliding && this.player.traversalType === 'none') {
@@ -434,7 +457,7 @@ export class ValkyrieGame {
         if (this.player.isSprinting || horizSpeed > 8.2) {
           this.player.triggerSlide(this.camCtrl.yaw, this.gameFeel, this.dropSys, (p) => {
             this.projectileSys.spawnImpactSparks(p, new THREE.Vector3(0, 1, 0), 6, 0xb8a382);
-            if (this.dropSys.activeUpgrades.has('FROST_NOVA')) {
+            if (this.gameMode === 'wave' && this.dropSys.activeUpgrades.has('FROST_NOVA')) {
               this.projectileSys.spawnCryoExplosion(p);
               sound.playFreeze();
               this.enemyMgr.enemies.forEach((en) => {
@@ -445,7 +468,7 @@ export class ValkyrieGame {
             }
           });
         } else {
-          this.player.toggleCrouch(this.arena);
+          this.player.toggleCrouch(this.activeMap);
         }
       }
 
@@ -611,6 +634,13 @@ export class ValkyrieGame {
     this.pvpGrenades = new GrenadeSystem(this.scene, this.projectileSys);
     this.pvpMgr = new PvpMatchManager(this.scene, this.pvpMap, this.pvpGrenades, {
       onFireTracer: (from, to, color) => this.projectileSys.spawnTracer(from, to, color ?? 0xfacc15),
+      onBotGunshot: (wep, pos) => {
+        const dist = pos.distanceTo(this.camera.position);
+        if (dist < 56) {
+          const vol = Math.max(0.1, 0.62 * (1 - dist / 58));
+          sound.playGunshot(wep, vol);
+        }
+      },
       onLocalPlayerReset: (pos, yaw, primary) => {
         this.player.pos.copy(pos);
         this.player.vel.set(0, 0, 0);
@@ -618,6 +648,8 @@ export class ValkyrieGame {
         this.player.isSliding = false;
         this.player.traversalType = 'none';
         this.player.hp = 100;
+        this.isFiring = false;
+        this.isAiming = false;
         this.camCtrl.yaw = yaw;
         this.camCtrl.targetYaw = yaw;
         this.camCtrl.pitch = 0;
@@ -641,6 +673,13 @@ export class ValkyrieGame {
         this.projectileSys.spawnPlasmaExplosion(pos, 0xff5500, 0xfacc15);
         this.gameFeel.addTrauma(1.0);
         this.gameFeel.addFovKick(5.0);
+      },
+      onMatchEnd: () => {
+        this.isFiring = false;
+        this.isAiming = false;
+        this.pvpHud.setBuyMenuOpen(false);
+        this.pvpHud.setScoreboardOpen(false);
+        document.exitPointerLock();
       },
       onBanner: (title, sub, isAlert) => {
         this.hud.showKillBanner(title, sub, Boolean(isAlert));
@@ -921,7 +960,7 @@ export class ValkyrieGame {
         );
         const local = this.pvpMgr.getLocalPlayer();
         if (botTarget && local && botTarget.alive) {
-          const { hit, actualDamage, isHeadshot } = this.pvpMgr.applyBulletHit(
+          const { hit, actualDamage, isHeadshot, killed } = this.pvpMgr.applyBulletHit(
             local.id,
             botTarget.id,
             h.baseDamage,
@@ -934,6 +973,7 @@ export class ValkyrieGame {
             this.hud.showHitmarker(isHeadshot, isHeadshot);
             sound.playHit(isHeadshot, isHeadshot);
             this.gameFeel.spawnDamageNumber(h.hitPoint, actualDamage, isHeadshot, isHeadshot);
+            if (killed) this.gameFeel.triggerKillConfirm(isHeadshot);
           }
         }
         return;
@@ -1295,6 +1335,22 @@ export class ValkyrieGame {
         : null;
       const viewPos = specActor ? specActor.pos : this.player.pos;
 
+      // 观战 FPS 防穿模：仅隐藏被附身队友的 rig，其余存活单位保持可见
+      for (const a of this.pvpMgr.actors) {
+        if (!a.rig || !a.alive) continue;
+        a.rig.root.visible = !(specActor && a.id === specActor.id && this.camCtrl.viewMode === 'fps');
+      }
+
+      if (
+        !isSpectating &&
+        !this.player.movementLocked &&
+        !this.pvpHud.isBuyMenuOpen &&
+        this.isFiring &&
+        this.weaponMgr.getConfig().isAutomatic
+      ) {
+        this.performShoot();
+      }
+
       this.camCtrl.update(
         playerDelta,
         this.camera,
@@ -1329,6 +1385,7 @@ export class ValkyrieGame {
       const snapPost = this.pvpMgr.getSnapshot();
       const localPost = this.pvpMgr.getLocalPlayer();
       this.pvpHud.update(snapPost, localPost ? this.pvpMgr.canActorBuy(localPost.id) : false);
+      this.pvpHud.updateWorldMarkers(snapPost, this.camera, this.pvpMap, snapPost.spectateTargetId);
       this.hud.updatePvp(
         rawDelta,
         snapPost,

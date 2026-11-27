@@ -27,6 +27,8 @@ export interface PvpActorInternal extends PvpActorSnapshot {
   fireCooldown: number;
   strafeSign: number;
   targetSite: BombSiteId;
+  targetOffsetX: number;
+  targetOffsetZ: number;
   path: THREE.Vector3[];
   pathIdx: number;
   pathRepathTimer: number;
@@ -37,10 +39,12 @@ export interface PvpActorInternal extends PvpActorSnapshot {
 
 export interface PvpMatchHooks {
   onFireTracer?: (from: THREE.Vector3, to: THREE.Vector3, color?: number) => void;
+  onBotGunshot?: (weapon: WeaponType, pos: THREE.Vector3) => void;
   onLocalPlayerReset?: (pos: THREE.Vector3, yaw: number, primary: WeaponType | null) => void;
   onLocalLoadoutChanged?: (primary: WeaponType | null) => void;
   onLocalDamaged?: (hpDmg: number, attackerPos?: THREE.Vector3) => void;
   onBombExplosion?: (pos: THREE.Vector3) => void;
+  onMatchEnd?: (winner: TeamSide) => void;
   onBanner?: (title: string, sub: string, isAlert?: boolean) => void;
 }
 
@@ -76,6 +80,9 @@ export class PvpMatchManager {
   private bombPlantedThisRound = false;
   private plantProgress = 0;
   private defuseProgress = 0;
+  private activePlanterId: string | null = null;
+  private activeDefuserId: string | null = null;
+  private localInteractAnchor = new THREE.Vector3();
   private localHoldInteract = false;
   private bombBeepTimer = 0;
 
@@ -165,6 +172,8 @@ export class PvpMatchManager {
       fireCooldown: 0.3,
       strafeSign: Math.random() < 0.5 ? -1 : 1,
       targetSite: 'A',
+      targetOffsetX: 0,
+      targetOffsetZ: 0,
       path: [],
       pathIdx: 0,
       pathRepathTimer: 0,
@@ -238,6 +247,8 @@ export class PvpMatchManager {
     this.bombPlantedThisRound = false;
     this.plantProgress = 0;
     this.defuseProgress = 0;
+    this.activePlanterId = null;
+    this.activeDefuserId = null;
     this.spectateTargetId = null;
     this.flashBlindAlpha = 0;
     this.winnerSide = null;
@@ -250,6 +261,7 @@ export class PvpMatchManager {
     const resetTeamSide = (list: PvpActorInternal[], side: TeamSide) => {
       const spawns = side === 'ct' ? this.map.ctSpawns : this.map.tSpawns;
       const baseYaw = side === 'ct' ? Math.PI : 0; // CT 朝南 (+Z), T 朝北 (-Z)
+      const spreadAngles = [-2.6, 2.6, 0.0, -2.2, 2.2];
       list.forEach((a, idx) => {
         const wasDead = !a.alive;
         a.alive = true;
@@ -277,10 +289,12 @@ export class PvpMatchManager {
         const sp = spawns[idx % spawns.length];
         a.pos.copy(sp);
         a.yaw = baseYaw;
+        a.targetOffsetX = spreadAngles[idx % spreadAngles.length];
+        a.targetOffsetZ = (idx % 2 === 0 ? -1 : 1) * 1.8;
 
         // 分配阵营防守/进攻路点
         if (side === 'ct') {
-          a.targetSite = idx < 2 ? 'A' : idx === 2 ? 'A' : 'B';
+          a.targetSite = idx < 3 ? 'A' : 'B';
         } else {
           a.targetSite = this.roundAttackSite;
         }
@@ -424,7 +438,7 @@ export class PvpMatchManager {
     const a = this.actors.find((x) => x.id === actorId);
     if (!a || !a.alive || a.grenades[type] <= 0) return false;
     a.grenades[type]--;
-    this.grenades.throwGrenade(type, origin, dir);
+    this.grenades.throwGrenade(type, origin, dir, 21.5, a.id, a.team);
     return true;
   }
 
@@ -523,6 +537,15 @@ export class PvpMatchManager {
     });
     if (this.killFeed.length > 5) this.killFeed.length = 5;
 
+    if (victim.id === this.activePlanterId) {
+      this.activePlanterId = null;
+      this.plantProgress = 0;
+    }
+    if (victim.id === this.activeDefuserId) {
+      this.activeDefuserId = null;
+      this.defuseProgress = 0;
+    }
+
     if (victim.hasC4 && this.phase === 'live') {
       victim.hasC4 = false;
       this.dropC4(victim.pos);
@@ -582,6 +605,7 @@ export class PvpMatchManager {
     if (this.phase !== 'live') return;
     planter.hasC4 = false;
     this.plantProgress = 0;
+    this.activePlanterId = null;
     this.plantedSite = siteId;
     this.plantedPos = planter.pos.clone();
     this.plantedPos.y = 0.06;
@@ -614,6 +638,7 @@ export class PvpMatchManager {
   public defuseBomb(defuser: PvpActorInternal): void {
     if (this.phase !== 'bomb_planted') return;
     this.defuseProgress = 0;
+    this.activeDefuserId = null;
     defuser.money = Math.min(PVP_ECONOMY.MAX_MONEY, defuser.money + PVP_ECONOMY.DEFUSE_BONUS);
     this.clearC4Meshes();
     this.endRound('ct', 'C4 炸弹已成功拆除');
@@ -626,6 +651,10 @@ export class PvpMatchManager {
     this.winnerSide = winner;
     this.roundReason = reason;
     this.localHoldInteract = false;
+    this.activePlanterId = null;
+    this.activeDefuserId = null;
+    this.plantProgress = 0;
+    this.defuseProgress = 0;
 
     const loserPrevStreak = winner === 'ct' ? this.tLossStreak : this.ctLossStreak;
     if (winner === 'ct') {
@@ -666,6 +695,7 @@ export class PvpMatchManager {
     if (this.ctScore >= PVP_ECONOMY.ROUNDS_TO_WIN || this.tScore >= PVP_ECONOMY.ROUNDS_TO_WIN) {
       this.phase = 'match_end';
       this.phaseTimer = 0;
+      this.hooks.onMatchEnd?.(winner);
     }
   }
 
@@ -691,7 +721,7 @@ export class PvpMatchManager {
     // 2. 更新手雷与烟雾、闪光、HE
     this.grenades.update(delta, this.map, {
       onFlashDetonate: (fPos) => this.handleFlashDetonation(fPos),
-      onHeDetonate: (hPos, rad, maxDmg) => this.handleHeDetonation(hPos, rad, maxDmg),
+      onHeDetonate: (hPos, rad, maxDmg, tId, tTeam) => this.handleHeDetonation(hPos, rad, maxDmg, tId, tTeam),
     });
 
     if (this.flashBlindAlpha > 0) {
@@ -738,17 +768,27 @@ export class PvpMatchManager {
       }
     }
 
-    // 5. 本地玩家 C4 交互 (下包 / 拆包)
+    // 5. 本地玩家 C4 交互 (下包 / 拆包，独占锁 + 位移超过 0.65m 自动打断重置)
     const local = this.getLocalPlayer();
     if (local && local.alive) {
       if (this.phase === 'live' && local.team === 't' && local.hasC4 && this.map.getSiteAt(local.pos)) {
-        if (this.localHoldInteract) {
-          this.plantProgress += delta / PVP_ECONOMY.PLANT_DURATION;
-          if (this.plantProgress >= 1.0) {
-            this.plantBomb(local, this.map.getSiteAt(local.pos)!.id);
+        if (this.localHoldInteract && (this.activePlanterId === null || this.activePlanterId === local.id)) {
+          if (this.activePlanterId === null) {
+            this.activePlanterId = local.id;
+            this.localInteractAnchor.copy(local.pos);
           }
-        } else {
+          if (local.pos.distanceTo(this.localInteractAnchor) > 0.65) {
+            this.plantProgress = 0;
+            this.activePlanterId = null;
+          } else {
+            this.plantProgress += delta / PVP_ECONOMY.PLANT_DURATION;
+            if (this.plantProgress >= 1.0) {
+              this.plantBomb(local, this.map.getSiteAt(local.pos)!.id);
+            }
+          }
+        } else if (this.activePlanterId === local.id) {
           this.plantProgress = 0;
+          this.activePlanterId = null;
         }
       } else if (
         this.phase === 'bomb_planted' &&
@@ -756,19 +796,33 @@ export class PvpMatchManager {
         this.plantedPos &&
         local.pos.distanceTo(this.plantedPos) <= 2.7
       ) {
-        if (this.localHoldInteract) {
-          const dur = local.hasDefuseKit ? PVP_ECONOMY.DEFUSE_KIT_DURATION : PVP_ECONOMY.DEFUSE_NO_KIT_DURATION;
-          this.defuseProgress += delta / dur;
-          if (this.defuseProgress >= 1.0) {
-            this.defuseBomb(local);
+        if (this.localHoldInteract && (this.activeDefuserId === null || this.activeDefuserId === local.id)) {
+          if (this.activeDefuserId === null) {
+            this.activeDefuserId = local.id;
+            this.localInteractAnchor.copy(local.pos);
           }
-        } else {
+          if (local.pos.distanceTo(this.localInteractAnchor) > 0.65) {
+            this.defuseProgress = 0;
+            this.activeDefuserId = null;
+          } else {
+            const dur = local.hasDefuseKit ? PVP_ECONOMY.DEFUSE_KIT_DURATION : PVP_ECONOMY.DEFUSE_NO_KIT_DURATION;
+            this.defuseProgress += delta / dur;
+            if (this.defuseProgress >= 1.0) {
+              this.defuseBomb(local);
+            }
+          }
+        } else if (this.activeDefuserId === local.id) {
           this.defuseProgress = 0;
+          this.activeDefuserId = null;
         }
       } else {
-        if (!this.localHoldInteract) {
-          this.plantProgress = Math.max(0, this.plantProgress - delta * 2);
-          this.defuseProgress = Math.max(0, this.defuseProgress - delta * 2);
+        if (this.activePlanterId === local.id) {
+          this.plantProgress = 0;
+          this.activePlanterId = null;
+        }
+        if (this.activeDefuserId === local.id) {
+          this.defuseProgress = 0;
+          this.activeDefuserId = null;
         }
       }
     }
@@ -836,10 +890,17 @@ export class PvpMatchManager {
     }
   }
 
-  private handleHeDetonation(hePos: THREE.Vector3, radius: number, maxDamage: number): void {
+  private handleHeDetonation(
+    hePos: THREE.Vector3,
+    radius: number,
+    maxDamage: number,
+    throwerId?: string,
+    throwerTeam?: TeamSide
+  ): void {
     this.tmpAimTarget.set(hePos.x, hePos.y + 0.35, hePos.z);
     for (const a of this.actors) {
       if (!a.alive) continue;
+      if (throwerTeam && a.team === throwerTeam) continue;
       const dist = a.pos.distanceTo(hePos);
       if (dist > radius) continue;
       this.tmpEye.set(a.pos.x, a.pos.y + 0.9, a.pos.z);
@@ -850,8 +911,11 @@ export class PvpMatchManager {
       a.hp = Math.max(0, a.hp - dmg);
       if (a.isLocalPlayer) this.hooks.onLocalDamaged?.(dmg, hePos);
       if (a.hp <= 0) {
-        const neutralKiller = this.actors.find((x) => x.team !== a.team) ?? a;
-        this.handleActorKilled(neutralKiller, a, 'he', false, new THREE.Vector3(0, 1, 0));
+        const killer =
+          (throwerId ? this.actors.find((x) => x.id === throwerId) : undefined) ??
+          this.actors.find((x) => x.team !== a.team) ??
+          a;
+        this.handleActorKilled(killer, a, 'he', false, new THREE.Vector3(0, 1, 0));
       }
     }
   }
@@ -886,10 +950,14 @@ export class PvpMatchManager {
         }
       }
 
-      // 2. 战略移动目标选择
+      // 2. 战略移动目标选择（按 Bot 偏移分散架枪点位，避免抱团重合）
       let goalPos: THREE.Vector3;
       if (this.phase === 'bomb_planted' && this.plantedPos) {
-        goalPos = this.plantedPos;
+        goalPos = this.tmpAimTarget.set(
+          this.plantedPos.x + bot.targetOffsetX * 0.65,
+          0,
+          this.plantedPos.z + bot.targetOffsetZ * 0.65
+        );
       } else if (bot.team === 't' && this.droppedC4Pos && !bot.hasC4) {
         goalPos = this.droppedC4Pos;
       } else if (visibleTarget) {
@@ -897,7 +965,7 @@ export class PvpMatchManager {
         goalPos = visibleTarget.pos;
       } else {
         const site = this.map.sites[bot.targetSite];
-        goalPos = site.center;
+        goalPos = this.tmpAimTarget.set(site.center.x + bot.targetOffsetX, 0, site.center.z + bot.targetOffsetZ);
       }
 
       // 3. 烟雾/闪光战术投掷 (进入中区/包点前释放一次)
@@ -911,15 +979,17 @@ export class PvpMatchManager {
         this.useGrenade(bot.id, 'flash', bot.pos.clone().setY(1.45), dir);
       }
 
-      // 4. 下包 / 拆包 AI 判定
+      // 4. 下包 / 拆包 AI 判定（严格独占锁，同一时间仅 1 名队员推进进度）
       let busyPlantingOrDefusing = false;
       if (
         this.phase === 'live' &&
         bot.team === 't' &&
         bot.hasC4 &&
         this.map.getSiteAt(bot.pos) &&
-        (!visibleTarget || visibleDist > 12)
+        (!visibleTarget || visibleDist > 12) &&
+        (this.activePlanterId === null || this.activePlanterId === bot.id)
       ) {
+        this.activePlanterId = bot.id;
         busyPlantingOrDefusing = true;
         this.plantProgress += delta / PVP_ECONOMY.PLANT_DURATION;
         if (this.plantProgress >= 1.0) {
@@ -930,14 +1000,25 @@ export class PvpMatchManager {
         bot.team === 'ct' &&
         this.plantedPos &&
         bot.pos.distanceTo(this.plantedPos) <= 2.5 &&
-        (!visibleTarget || visibleDist > 11)
+        (!visibleTarget || visibleDist > 11) &&
+        (this.activeDefuserId === null || this.activeDefuserId === bot.id)
       ) {
+        this.activeDefuserId = bot.id;
         busyPlantingOrDefusing = true;
         const dur = bot.hasDefuseKit ? PVP_ECONOMY.DEFUSE_KIT_DURATION : PVP_ECONOMY.DEFUSE_NO_KIT_DURATION;
         this.defuseProgress += delta / dur;
         if (this.defuseProgress >= 1.0) {
           this.defuseBomb(bot);
           return;
+        }
+      } else {
+        if (this.activePlanterId === bot.id) {
+          this.activePlanterId = null;
+          this.plantProgress = 0;
+        }
+        if (this.activeDefuserId === bot.id) {
+          this.activeDefuserId = null;
+          this.defuseProgress = 0;
         }
       }
 
@@ -970,6 +1051,7 @@ export class PvpMatchManager {
               visibleTarget.pos.z + (Math.random() - 0.5) * 0.65
             );
             this.hooks.onFireTracer?.(this.tmpMuzzle, this.tmpAimTarget, bot.team === 'ct' ? 0x60a5fa : 0xfacc15);
+            this.hooks.onBotGunshot?.(wep, bot.pos);
 
             const hitChance = wep === 'railgun' ? 0.52 : Math.max(0.18, 0.58 - visibleDist * 0.012);
             if (Math.random() < hitChance) {
@@ -998,6 +1080,8 @@ export class PvpMatchManager {
             const targetYaw = Math.atan2(-dx, -dz);
             bot.yaw = targetYaw;
             this.moveBotStep(bot, dx / d, dz / d, 4.9 * delta);
+          } else {
+            this.moveBotStep(bot, 0, 0, 2.2 * delta);
           }
         }
       }
@@ -1017,6 +1101,34 @@ export class PvpMatchManager {
   }
 
   private moveBotStep(bot: PvpActorInternal, dx: number, dz: number, dist: number): void {
+    // 软分离排斥力：避免多个 Bot 重合挤成一团
+    let sepX = 0;
+    let sepZ = 0;
+    const minSep = 1.15;
+    for (const other of this.actors) {
+      if (other.id === bot.id || !other.alive) continue;
+      const ox = bot.pos.x - other.pos.x;
+      const oz = bot.pos.z - other.pos.z;
+      const d = Math.hypot(ox, oz);
+      if (d < minSep) {
+        if (d < 1e-4) {
+          sepX += bot.strafeSign * 0.8;
+          sepZ += 0.6;
+        } else {
+          const push = (minSep - d) / minSep;
+          sepX += (ox / d) * push;
+          sepZ += (oz / d) * push;
+        }
+      }
+    }
+
+    let moveX = dx + sepX * 0.95;
+    let moveZ = dz + sepZ * 0.95;
+    const mLen = Math.hypot(moveX, moveZ);
+    if (mLen < 1e-4 || dist <= 0) return;
+    moveX /= mLen;
+    moveZ /= mLen;
+
     const tryMove = (mx: number, mz: number): boolean => {
       this.tmpProbe.set(bot.pos.x + mx * (dist + 0.55), 0, bot.pos.z + mz * (dist + 0.55));
       if (!this.map.isBlockedHorizontal(this.tmpProbe, 0.5, 1.8)) {
@@ -1028,12 +1140,12 @@ export class PvpMatchManager {
       return false;
     };
 
-    if (tryMove(dx, dz)) return;
+    if (tryMove(moveX, moveZ)) return;
     for (const ang of [bot.strafeSign * 0.88, -bot.strafeSign * 0.88, bot.strafeSign * 1.38]) {
       const c = Math.cos(ang);
       const s = Math.sin(ang);
-      const rx = dx * c - dz * s;
-      const rz = dx * s + dz * c;
+      const rx = moveX * c - moveZ * s;
+      const rz = moveX * s + moveZ * c;
       if (tryMove(rx, rz)) return;
     }
   }

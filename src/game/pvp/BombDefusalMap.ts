@@ -23,7 +23,7 @@ import type { BombSiteId, BombSiteZone, TeamSide, WaypointNode } from './PvpType
  * CS:GO 经典三线双包点爆破专图 (Tactical Dust/FOB Defusal Arena)
  * - 北侧 CT 出生点 (z = -39)，南侧 T 出生点 (z = +39)
  * - A 点 (东北 x=+28, z=-16) / B 点 (西北 x=-28, z=-16) / 中路双开门 (z=-4)
- * - 完整实现 TacticalArenaLike 供 PlayerController / CameraController / Bot AI 无缝共用
+ * - 沙漠石板混凝土地面 + 按米数 World-Space UV 墙面与压顶 + 工业铆钉双开钢门 + A/B 喷漆导向 + 外围建筑剪影
  */
 export class BombDefusalMap implements TacticalArenaLike {
   public readonly mapGroup = new THREE.Group();
@@ -70,23 +70,167 @@ export class BombDefusalMap implements TacticalArenaLike {
     this.mapGroup.visible = visible;
   }
 
+  private cloneTiledMaterial(
+    baseMat: THREE.MeshStandardMaterial,
+    repU: number,
+    repV: number
+  ): THREE.MeshStandardMaterial {
+    if (!baseMat.map && !baseMat.normalMap) return baseMat;
+    const m = baseMat.clone();
+    if (m.map) {
+      m.map = m.map.clone();
+      m.map.wrapS = THREE.RepeatWrapping;
+      m.map.wrapT = THREE.RepeatWrapping;
+      m.map.repeat.set(Math.max(1, repU), Math.max(1, repV));
+      m.map.needsUpdate = true;
+    }
+    if (m.normalMap) {
+      m.normalMap = m.normalMap.clone();
+      m.normalMap.wrapS = THREE.RepeatWrapping;
+      m.normalMap.wrapT = THREE.RepeatWrapping;
+      m.normalMap.repeat.set(Math.max(1, repU), Math.max(1, repV));
+      m.normalMap.needsUpdate = true;
+    }
+    return m;
+  }
+
+  private createDesertPaverTexture(): THREE.CanvasTexture | null {
+    if (typeof document === 'undefined') return null;
+    const size = 256;
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const ctx = c.getContext('2d');
+    if (!ctx) return null;
+
+    ctx.fillStyle = '#c8b699';
+    ctx.fillRect(0, 0, size, size);
+
+    // 4x4 沙漠石板砖格 + 微妙色温起伏
+    const step = 64;
+    for (let row = 0; row < 4; row++) {
+      for (let col = 0; col < 4; col++) {
+        const shade = ((row * 7 + col * 13) % 5) * 4 - 8;
+        ctx.fillStyle = `rgb(${202 + shade}, ${184 + shade}, ${154 + shade})`;
+        ctx.fillRect(col * step + 2, row * step + 2, step - 4, step - 4);
+      }
+    }
+
+    // 伸缩缝隙与风沙颗粒
+    ctx.strokeStyle = 'rgba(92, 78, 60, 0.34)';
+    ctx.lineWidth = 2;
+    for (let i = 0; i <= size; i += step) {
+      ctx.beginPath();
+      ctx.moveTo(i, 0);
+      ctx.lineTo(i, size);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(0, i);
+      ctx.lineTo(size, i);
+      ctx.stroke();
+    }
+
+    for (let i = 0; i < 650; i++) {
+      const x = (i * 73) % size;
+      const y = (i * 137) % size;
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,248,235,0.16)' : 'rgba(84,70,52,0.16)';
+      ctx.fillRect(x, y, 2, 2);
+    }
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(22, 24);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  private createMidSteelDoorTexture(): THREE.CanvasTexture | null {
+    if (typeof document === 'undefined') return null;
+    const size = 256;
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const ctx = c.getContext('2d');
+    if (!ctx) return null;
+
+    ctx.fillStyle = '#3b4859';
+    ctx.fillRect(0, 0, size, size);
+
+    // 垂直钢板加强肋条与拼缝
+    for (let x = 0; x < size; x += 64) {
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.45)';
+      ctx.fillRect(x, 0, 4, size);
+      ctx.fillStyle = 'rgba(148, 163, 184, 0.22)';
+      ctx.fillRect(x + 4, 0, 2, size);
+    }
+
+    // 横向压筋与工业铆钉
+    for (const ry of [28, 118, 198]) {
+      ctx.fillStyle = '#283342';
+      ctx.fillRect(0, ry, size, 8);
+      ctx.fillStyle = '#94a3b8';
+      for (let rx = 14; rx < size; rx += 32) {
+        ctx.beginPath();
+        ctx.arc(rx, ry + 4, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // 底部黄黑警戒条
+    ctx.fillStyle = '#eab308';
+    ctx.fillRect(0, 212, size, 28);
+    ctx.fillStyle = '#111827';
+    for (let sx = -32; sx < size + 32; sx += 28) {
+      ctx.beginPath();
+      ctx.moveTo(sx, 240);
+      ctx.lineTo(sx + 14, 212);
+      ctx.lineTo(sx + 26, 212);
+      ctx.lineTo(sx + 12, 240);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    return tex;
+  }
+
   private addWallOrBox(
     x: number,
     z: number,
     sx: number,
     sy: number,
     sz: number,
-    mat: THREE.Material,
+    mat: THREE.MeshStandardMaterial,
     tags: ObstacleTags,
-    rotY = 0
+    rotY = 0,
+    capMat?: THREE.Material
   ): THREE.Mesh {
+    const repU = Math.max(1, Math.round(Math.max(sx, sz) * 0.28));
+    const repV = Math.max(1, Math.round(sy * 0.32));
+    const tunedMat = this.cloneTiledMaterial(mat, repU, repV);
+
     const geo = new THREE.BoxGeometry(sx, sy, sz);
-    const mesh = new THREE.Mesh(geo, mat);
+    const mesh = new THREE.Mesh(geo, tunedMat);
     mesh.position.set(x, sy * 0.5, z);
     mesh.rotation.y = rotY;
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     this.mapGroup.add(mesh);
+
+    if (capMat && sy >= 3.8) {
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(sx + 0.18, 0.22, sz + 0.18), capMat);
+      cap.position.set(x, sy + 0.08, z);
+      cap.rotation.y = rotY;
+      cap.castShadow = true;
+      cap.receiveShadow = true;
+      this.mapGroup.add(cap);
+    }
 
     const { obb, aabb } = createObbFromObject(mesh);
     this.covers.push({ mesh, box: aabb, obb, tags });
@@ -96,19 +240,22 @@ export class BombDefusalMap implements TacticalArenaLike {
   private buildArena(): void {
     const concMaps = this.pbrTex.getConcreteBarrierMaps();
     const hescoMaps = this.pbrTex.getHescoMaps();
-    const sandMaps = this.pbrTex.getBurlapSandbagMaps();
+    const floorTex = this.createDesertPaverTexture();
+    const doorTex = this.createMidSteelDoorTexture();
 
     const floorMat = new THREE.MeshStandardMaterial({
-      color: 0xc2b29b,
-      map: sandMaps?.map ?? null,
-      normalMap: sandMaps?.normalMap ?? null,
-      roughness: 0.92,
+      color: floorTex ? 0xffffff : 0xc8b699,
+      map: floorTex,
+      normalMap: concMaps?.normalMap ?? null,
+      roughness: 0.9,
       metalness: 0.04,
     });
-    if (floorMat.map) {
-      floorMat.map = floorMat.map.clone();
-      floorMat.map.repeat.set(16, 18);
-      floorMat.map.needsUpdate = true;
+    if (floorMat.normalMap) {
+      floorMat.normalMap = floorMat.normalMap.clone();
+      floorMat.normalMap.wrapS = THREE.RepeatWrapping;
+      floorMat.normalMap.wrapT = THREE.RepeatWrapping;
+      floorMat.normalMap.repeat.set(22, 24);
+      floorMat.normalMap.needsUpdate = true;
     }
 
     const floorGeo = new THREE.PlaneGeometry(92, 100);
@@ -119,25 +266,38 @@ export class BombDefusalMap implements TacticalArenaLike {
     this.terrainMesh = floorMesh;
 
     const wallMat = new THREE.MeshStandardMaterial({
-      color: 0xb7a68d,
+      color: 0xd6c7ae,
       map: concMaps?.map ?? null,
       normalMap: concMaps?.normalMap ?? null,
-      roughness: 0.85,
+      roughness: 0.84,
       metalness: 0.06,
     });
 
-    const crateMat = new THREE.MeshStandardMaterial({
-      color: 0x7a6244,
-      map: hescoMaps?.map ?? null,
-      normalMap: hescoMaps?.normalMap ?? null,
+    const parapetCapMat = new THREE.MeshStandardMaterial({
+      color: 0x7c6f5c,
       roughness: 0.88,
       metalness: 0.08,
     });
 
-    const steelMat = new THREE.MeshStandardMaterial({
-      color: 0x334155,
-      roughness: 0.45,
-      metalness: 0.72,
+    const crateMat = new THREE.MeshStandardMaterial({
+      color: 0x8f7450,
+      map: hescoMaps?.map ?? null,
+      normalMap: hescoMaps?.normalMap ?? null,
+      roughness: 0.84,
+      metalness: 0.08,
+    });
+
+    const steelDoorMat = new THREE.MeshStandardMaterial({
+      color: doorTex ? 0xffffff : 0x3b4859,
+      map: doorTex,
+      roughness: 0.42,
+      metalness: 0.68,
+    });
+
+    const steelFrameMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.4,
+      metalness: 0.78,
     });
 
     const highWallTags: ObstacleTags = {
@@ -167,23 +327,35 @@ export class BombDefusalMap implements TacticalArenaLike {
       surface: 'concrete',
     };
 
-    // 1. 外围封闭围墙 (X: ±42, Z: ±46)
-    this.addWallOrBox(0, -47, 86, 5.8, 2.0, wallMat, highWallTags);
-    this.addWallOrBox(0, 47, 86, 5.8, 2.0, wallMat, highWallTags);
-    this.addWallOrBox(-43, 0, 2.0, 5.8, 96, wallMat, highWallTags);
-    this.addWallOrBox(43, 0, 2.0, 5.8, 96, wallMat, highWallTags);
+    // 1. 外围封闭围墙 (X: ±42, Z: ±46) + 压顶收边
+    this.addWallOrBox(0, -47, 86, 5.8, 2.0, wallMat, highWallTags, 0, parapetCapMat);
+    this.addWallOrBox(0, 47, 86, 5.8, 2.0, wallMat, highWallTags, 0, parapetCapMat);
+    this.addWallOrBox(-43, 0, 2.0, 5.8, 96, wallMat, highWallTags, 0, parapetCapMat);
+    this.addWallOrBox(43, 0, 2.0, 5.8, 96, wallMat, highWallTags, 0, parapetCapMat);
 
     // 2. 三线分隔高墙（x = ±17，预留 T出口 / 中路连接门 / CT拱门通道）
     for (const side of [-1, 1]) {
       const wx = side * 17;
-      this.addWallOrBox(wx, 24, 2.0, 4.6, 14.0, wallMat, highWallTags); // z = 17..31
-      this.addWallOrBox(wx, -7, 2.0, 4.6, 12.0, wallMat, highWallTags); // z = -13..-1
-      this.addWallOrBox(wx, -34, 2.0, 4.6, 10.0, wallMat, highWallTags); // z = -39..-29
+      this.addWallOrBox(wx, 24, 2.0, 4.6, 14.0, wallMat, highWallTags, 0, parapetCapMat); // z = 17..31
+      this.addWallOrBox(wx, -7, 2.0, 4.6, 12.0, wallMat, highWallTags, 0, parapetCapMat); // z = -13..-1
+      this.addWallOrBox(wx, -34, 2.0, 4.6, 10.0, wallMat, highWallTags, 0, parapetCapMat); // z = -39..-29
     }
 
-    // 3. 中路经典对角双开门 (z = -4，中间留出 3.2m 狙击对枪缝 x ∈ [-1.6, +1.6])
-    this.addWallOrBox(-8.8, -4, 14.4, 4.4, 1.5, steelMat, highWallTags);
-    this.addWallOrBox(8.8, -4, 14.4, 4.4, 1.5, steelMat, highWallTags);
+    // 3. 中路经典对角工业钢门 (z = -4，中间留出 3.2m 狙击对枪缝 x ∈ [-1.6, +1.6])
+    this.addWallOrBox(-8.8, -4, 14.4, 4.4, 1.5, steelDoorMat, highWallTags);
+    this.addWallOrBox(8.8, -4, 14.4, 4.4, 1.5, steelDoorMat, highWallTags);
+
+    // 中路钢门上部横梁与门框立柱（视觉边框，不缩窄 3.2m 对枪缝）
+    for (const side of [-1, 1]) {
+      const jamb = new THREE.Mesh(new THREE.BoxGeometry(0.28, 4.65, 1.66), steelFrameMat);
+      jamb.position.set(side * 1.72, 2.32, -4);
+      jamb.castShadow = true;
+      this.mapGroup.add(jamb);
+    }
+    const lintel = new THREE.Mesh(new THREE.BoxGeometry(32.0, 0.38, 1.72), steelFrameMat);
+    lintel.position.set(0, 4.58, -4);
+    lintel.castShadow = true;
+    this.mapGroup.add(lintel);
 
     // 中路与连接道掩体木箱
     this.addWallOrBox(3.4, 7.5, 2.0, 1.85, 2.0, crateMat, crateMantleTags);
@@ -198,19 +370,21 @@ export class BombDefusalMap implements TacticalArenaLike {
     }
 
     // 5. A 包点 (x=28, z=-16) 与 B 包点 (x=-28, z=-16) 军用集装箱与防爆矮墙
-    const ctMatMaps = this.pbrTex.getContainerMaps('#2f445c', 'SITE A/B');
-    const cShellMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      map: ctMatMaps.map,
-      normalMap: ctMatMaps.normalMap ?? null,
-      roughness: 0.56,
-      metalness: 0.52,
-    });
+    const cShellMatA = (() => {
+      const m = this.pbrTex.getContainerMaps('#2f445c', 'SITE A / B');
+      return new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: m.map,
+        normalMap: m.normalMap ?? null,
+        roughness: 0.56,
+        metalness: 0.52,
+      });
+    })();
     const cFrameMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4, metalness: 0.8 });
     const woodMat = new THREE.MeshStandardMaterial({ color: 0x5c4632, roughness: 0.9 });
 
     for (const side of [-1, 1]) {
-      const container = buildDetailedContainer(cShellMat, cFrameMat, woodMat);
+      const container = buildDetailedContainer(cShellMatA, cFrameMat, woodMat);
       container.position.set(side * 36.2, 0, -16.5);
       container.rotation.y = Math.PI / 2;
       this.mapGroup.add(container);
@@ -229,7 +403,6 @@ export class BombDefusalMap implements TacticalArenaLike {
         },
       });
 
-      // 包点内战术矮掩体箱与 Type-F 护栏
       this.addWallOrBox(side * 25.0, -21.5, 2.1, 1.75, 2.1, crateMat, crateMantleTags);
 
       const jGeo = createTypeFJerseyBarrierGeometry();
@@ -242,11 +415,141 @@ export class BombDefusalMap implements TacticalArenaLike {
       this.covers.push({ mesh: jMesh, box: jObb.aabb, obb: jObb.obb, tags: jerseyTags });
     }
 
-    // 6. 包点地面喷漆框 + A / B 发光标识牌
+    // 6. 战术道路带、中路警戒地线、墙面 A/B 喷漆路标与包点高空遮阳钢架
+    this.buildRoadLanesAndSigns(steelFrameMat);
+    this.buildSiteCanopy(this.sites.A.center, 0xf59e0b, steelFrameMat);
+    this.buildSiteCanopy(this.sites.B.center, 0x38bdf8, steelFrameMat);
+    this.buildOuterSkyline(wallMat, parapetCapMat, steelFrameMat);
+
+    // 7. 包点地面喷漆框 + 出生点环标
     this.buildSiteMarker(this.sites.A.center, 'A', 0xf59e0b);
     this.buildSiteMarker(this.sites.B.center, 'B', 0x38bdf8);
     this.buildSpawnMarker(new THREE.Vector3(0, 0, -39), 'CT', 0x3b82f6);
     this.buildSpawnMarker(new THREE.Vector3(0, 0, 39), 'T', 0xef4444);
+  }
+
+  private buildRoadLanesAndSigns(steelMat: THREE.Material): void {
+    const roadMat = new THREE.MeshStandardMaterial({
+      color: 0x6b6457,
+      roughness: 0.94,
+      metalness: 0.04,
+    });
+    const strips: Array<[number, number, number, number]> = [
+      [0, 0, 5.2, 82], // 中路主干道
+      [29.5, 2, 5.6, 68], // A 长道
+      [-29.5, 2, 5.6, 68], // B 通道
+      [0, -37, 46, 5.0], // CT 连通道
+      [0, 37, 48, 5.0], // T 连通道
+    ];
+    for (const [x, z, w, l] of strips) {
+      const g = new THREE.PlaneGeometry(w, l);
+      g.rotateX(-Math.PI / 2);
+      const m = new THREE.Mesh(g, roadMat);
+      m.position.set(x, 0.015, z);
+      m.receiveShadow = true;
+      this.mapGroup.add(m);
+    }
+
+    if (typeof document === 'undefined') return;
+
+    const addWallSign = (x: number, y: number, z: number, rotY: number, text: string, color: string) => {
+      const c = document.createElement('canvas');
+      c.width = 256;
+      c.height = 128;
+      const ctx = c.getContext('2d')!;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.84)';
+      ctx.fillRect(0, 0, 256, 128);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 6;
+      ctx.strokeRect(6, 6, 244, 116);
+      ctx.fillStyle = color;
+      ctx.font = 'bold 58px Orbitron, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, 128, 66);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      const plate = new THREE.Mesh(
+        new THREE.PlaneGeometry(2.6, 1.3),
+        new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0.94 })
+      );
+      plate.position.set(x, y, z);
+      plate.rotation.y = rotY;
+      this.mapGroup.add(plate);
+    };
+
+    // 关键分岔路墙面方向指引（面向 T/CT 动线）
+    addWallSign(15.92, 2.55, 24, -Math.PI / 2, '<- MID', '#cbd5e1');
+    addWallSign(18.08, 2.55, 24, Math.PI / 2, 'SITE A ->', '#fbbf24');
+    addWallSign(-18.08, 2.55, 24, -Math.PI / 2, '<- SITE B', '#38bdf8');
+    addWallSign(21, 2.55, -45.92, 0, 'SITE A', '#fbbf24');
+    addWallSign(-21, 2.55, -45.92, 0, 'SITE B', '#38bdf8');
+    addWallSign(10, 2.55, 45.92, Math.PI, 'A / MID / B', '#f8fafc');
+
+    // 中路钢门前警戒架桩视觉标识
+    for (const side of [-1, 1]) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 1.1, 8), steelMat);
+      post.position.set(side * 2.1, 0.55, -2.6);
+      this.mapGroup.add(post);
+    }
+  }
+
+  private buildSiteCanopy(center: THREE.Vector3, accentHex: number, frameMat: THREE.Material): void {
+    const canopy = new THREE.Group();
+    canopy.position.set(center.x, 0, center.z);
+
+    // 高空 4.3m 钢梁桁架 + 灯光标识，不干扰人物通行或视线
+    const beamMat = new THREE.MeshStandardMaterial({
+      color: accentHex,
+      emissive: accentHex,
+      emissiveIntensity: 0.35,
+      roughness: 0.4,
+    });
+    const topCrossA = new THREE.Mesh(new THREE.BoxGeometry(8.4, 0.24, 0.34), frameMat);
+    topCrossA.position.set(0, 4.35, -3.5);
+    topCrossA.castShadow = true;
+
+    const topCrossB = new THREE.Mesh(new THREE.BoxGeometry(8.4, 0.24, 0.34), frameMat);
+    topCrossB.position.set(0, 4.35, 3.5);
+    topCrossB.castShadow = true;
+
+    const strip = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.12, 0.14), beamMat);
+    strip.position.set(0, 4.22, -3.5);
+
+    canopy.add(topCrossA, topCrossB, strip);
+    this.mapGroup.add(canopy);
+  }
+
+  private buildOuterSkyline(
+    wallMat: THREE.MeshStandardMaterial,
+    capMat: THREE.Material,
+    steelMat: THREE.Material
+  ): void {
+    const bldgMat = wallMat.clone();
+    bldgMat.color.setHex(0x8e806b);
+    const blocks: Array<[number, number, number, number, number]> = [
+      [-56, -30, 14, 15, 18],
+      [-58, 12, 16, 12, 22],
+      [56, -24, 15, 17, 20],
+      [58, 18, 14, 11, 18],
+      [-22, -62, 22, 14, 14],
+      [24, -62, 18, 19, 14],
+      [-18, 62, 20, 13, 14],
+      [22, 62, 24, 16, 14],
+    ];
+    for (const [x, z, sx, sy, sz] of blocks) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), bldgMat);
+      m.position.set(x, sy * 0.5, z);
+      this.mapGroup.add(m);
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(sx + 0.4, 0.5, sz + 0.4), capMat);
+      roof.position.set(x, sy + 0.25, z);
+      this.mapGroup.add(roof);
+    }
+
+    // 远景通讯铁塔增强空间方向感
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.55, 24, 8), steelMat);
+    mast.position.set(-56, 12, -56);
+    this.mapGroup.add(mast);
   }
 
   private buildSiteMarker(center: THREE.Vector3, letter: string, colorHex: number): void {
@@ -422,8 +725,6 @@ export class BombDefusalMap implements TacticalArenaLike {
     }
     return null;
   }
-
-  // === TacticalArenaLike 接口实现 ===
 
   public getTerrainHeight(_x: number, _z: number): number {
     return 0;
