@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>女武神计划: 极限战术 (Project Valkyrie 3D)</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <!-- 3D 渲染视口画布 -->
+    <div id="game-container"></div>
+
+    <!-- 受击与低血量红晕全屏滤镜 -->
+    <div id="hurt-overlay"></div>
+
+    <!-- 现代战争 / 孤岛惊魂 5 顶部实时航向战术罗盘条 -->
+    <div id="tactical-compass">
+      <canvas id="compass-canvas" width="380" height="32"></canvas>
+      <div class="compass-caret">▼</div>
+    </div>
+    <div id="stealth-status" class="stealth-hidden">隐蔽 · 未被发现</div>
+
+    <!-- 贴近掩体时的翻越 / 攀爬提示 -->
+    <div id="traversal-prompt" style="display: none;">[SPACE] 翻越掩体</div>
+
+    <!-- 动态受击来袭方向红弧指示器 -->
+    <div id="damage-indicator-ring">
+      <div id="damage-indicator-arc"></div>
+    </div>
+
+    <!-- 动态十字准星与击中标记 -->
+    <div id="crosshair-wrapper">
+      <svg id="crosshair-reload-ring" viewBox="0 0 48 48" style="display: none;">
+        <circle class="reload-track" cx="24" cy="24" r="20" />
+        <circle id="reload-arc-circle" class="reload-progress" cx="24" cy="24" r="20" />
+      </svg>
+      <div id="crosshair">
+        <div class="ch-top"></div>
+        <div class="ch-bottom"></div>
+        <div class="ch-left"></div>
+        <div class="ch-right"></div>
+        <div class="ch-dot"></div>
+      </div>
+      <div id="hitmarker"></div>
+
+      <!-- 全息 ADS 开镜战术瞄具 (按住鼠标右键展开) -->
+      <div id="ads-scope" style="display: none;">
+        <div class="scope-ring-outer"></div>
+        <div class="scope-ring-inner"></div>
+        <div class="scope-line-h"></div>
+        <div class="scope-line-v"></div>
+        <div class="scope-data-left">RANGE: <span id="ads-range">42.8m</span></div>
+        <div class="scope-data-right">STAB: <span id="ads-stab">98.4%</span></div>
+        <div class="scope-reticle-center"></div>
+      </div>
+    </div>
+
+    <!-- 屏幕中央上方：击杀播报横幅 (Kill Banner) -->
+    <div id="kill-banner" class="kill-banner-hidden">
+      <div class="kb-glow"></div>
+      <div id="kb-title">KILL CONFIRMED</div>
+      <div id="kb-sub">+100 TACTICAL SCORE</div>
+    </div>
+
+    <!-- 轻量化实时性能指标 -->
+    <div id="fps-monitor">60 FPS</div>
+
+    <!-- 左上角：战术任务看板 (彻底解决顶部状态栏遮挡任务问题) -->
+    <div id="mission-tracker">
+      <div class="mission-header">
+        <span class="mission-pulse"></span>
+        <span class="mission-title">TACTICAL OPERATION // 任务简报</span>
+      </div>
+      <div class="mission-wave-badge" id="mission-wave-badge">第 1 / 10 波次 · 准备就绪</div>
+      <div class="mission-target-desc" id="mission-target-desc">按 [B] 开启商城强化，等待敌袭</div>
+      <div class="mission-progress-bar">
+        <div id="mission-progress-fill"></div>
+      </div>
+      <div class="mission-checklist">
+        <div class="check-item"><span class="check-box" id="obj-check-1">✓</span> <span id="obj-text-1">歼灭敌兵: <b id="enemy-remain-count">0 / 0</b></span></div>
+        <div class="check-item"><span class="check-box" id="obj-check-2">◻</span> 保护女武神作战核心</div>
+      </div>
+    </div>
+
+    <!-- 顶部中央隐藏兼容节点 (保持向后兼容) -->
+    <div id="wave-banner" style="display: none;">
+      <div id="wave-title">第 1 波次</div>
+      <div id="wave-sub">进行中</div>
+    </div>
+
+    <!-- 领主级 Boss 血条 (顶部中央独占，绝无任何重叠遮挡) -->
+    <div id="boss-hud" style="display: none;">
+      <div id="boss-hp-text">[阶段 1/3] 核心要塞领主: 2600 / 2600</div>
+      <div class="boss-bar-bg">
+        <div id="boss-fill"></div>
+      </div>
+    </div>
+
+    <!-- 3D 战术态势感知视口指示器 (彻底解决看不到敌人的痛点) -->
+    <div id="threat-hud"></div>
+
+    <!-- 底部左侧：战术装甲生命值、能量护盾与等级经验 -->
+    <div id="health-hud">
+      <!-- 等级与经验条 -->
+      <div class="hud-unit exp-unit">
+        <div class="bar-label">
+          <span class="label-tag tag-level" id="level-badge">LV. 1</span>
+          <span id="exp-text">EXP 0 / 100</span>
+        </div>
+        <div class="bar-bg">
+          <div id="exp-fill"></div>
+        </div>
+      </div>
+
+      <div class="hud-unit">
+        <div class="bar-label">
+          <span class="label-tag tag-shield">SHIELD</span>
+          <span id="shield-text">50 / 50</span>
+        </div>
+        <div class="bar-bg">
+          <div id="shield-fill"></div>
+        </div>
+      </div>
+
+      <div class="hud-unit">
+        <div class="bar-label">
+          <span class="label-tag tag-hp">HP</span>
+          <span id="hp-text">100 / 100</span>
+        </div>
+        <div class="bar-bg">
+          <div id="hp-fill"></div>
+        </div>
+      </div>
+
+      <!-- 姿态、草丛隐蔽与视角指示条 -->
+      <div id="stance-pill" class="stance-pill">姿态: 站立 · 视角: TPS</div>
+
+      <!-- 紧凑型战术快捷键 -->
+      <div class="tactical-actions">
+        <div class="action-key"><span class="key">TAB/滚轮</span> 切枪</div>
+        <div class="action-key"><span class="key">R</span> 换弹</div>
+        <div class="action-key"><span class="key">C</span> 蹲/滑铲</div>
+        <div class="action-key"><span class="key">Z</span> 卧倒</div>
+        <div class="action-key"><span class="key">SPACE</span> 跳/翻越/攀爬</div>
+        <div class="action-key"><span class="key">V</span> 一/三人称</div>
+        <div class="action-key"><span class="key">M/B/F</span> 地图/商城/环视</div>
+        <div class="action-key"><span class="key">K/L/P/U</span> 黑丝/背光/模型</div>
+      </div>
+    </div>
+
+    <!-- 底部中央：女武神贝塔能量与四技能战术栏 -->
+    <div id="skill-bar">
+      <div class="beta-energy-wrap">
+        <span class="beta-label">BETA ENERGY</span>
+        <div class="beta-track"><div id="beta-energy-fill"></div></div>
+        <span id="beta-energy-text">100</span>
+      </div>
+      <div class="skill-cards">
+        <div class="skill-card ready" id="skill-q">
+          <div class="skill-cd-mask" id="skill-q-mask"></div>
+          <span class="skill-key">Q</span>
+          <span class="skill-name">EMP过载</span>
+          <span class="skill-cd-num" id="skill-q-cd">READY</span>
+        </div>
+        <div class="skill-card ready" id="skill-g">
+          <div class="skill-cd-mask" id="skill-g-mask"></div>
+          <span class="skill-key">G</span>
+          <span class="skill-name">极寒冰弹</span>
+          <span class="skill-cd-num" id="skill-g-cd">READY</span>
+        </div>
+        <div class="skill-card ready" id="skill-e">
+          <div class="skill-cd-mask" id="skill-e-mask"></div>
+          <span class="skill-key">E</span>
+          <span class="skill-name">子弹时间</span>
+          <span class="skill-cd-num" id="skill-e-cd">READY</span>
+        </div>
+        <div class="skill-card ready" id="skill-t">
+          <div class="skill-cd-mask" id="skill-t-mask"></div>
+          <span class="skill-key">T</span>
+          <span class="skill-name">瞬身充能</span>
+          <span class="skill-cd-num" id="skill-t-cd">READY</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- 底部右侧：枪械系统与战术积分 -->
+    <div id="ammo-hud">
+      <!-- 战术积分 -->
+      <div class="credits-box">
+        <span class="credits-tag">CREDITS</span>
+        <span id="credits-val">0</span>
+      </div>
+
+      <div class="weapon-header">
+        <span class="weapon-badge">TACTICAL</span>
+        <span id="weapon-name">M4A1 SOPMOD 突击步枪</span>
+      </div>
+      <div id="ammo-count">
+        <span class="current-ammo">30</span> / <span class="reserve-ammo">180</span>
+      </div>
+      <div id="reload-indicator">战术换弹中...</div>
+      <div class="weapon-slots">
+        <div class="slot active" id="slot-1"><span class="num">1</span> M4A1步枪</div>
+        <div class="slot" id="slot-2"><span class="num">2</span> M870霰弹</div>
+        <div class="slot" id="slot-3"><span class="num">3</span> AX-50狙击</div>
+        <div class="slot" id="slot-4"><span class="num">4</span> M32A1榴弹</div>
+      </div>
+    </div>
+
+    <!-- 右上角：实时 360° 赛博雷达小地图 -->
+    <div id="radar-wrapper">
+      <div class="radar-title">TACTICAL RADAR</div>
+      <canvas id="radar-canvas" width="160" height="160"></canvas>
+    </div>
+
+    <!-- 右侧：连击计数器与评级 -->
+    <div id="combo-wrapper">
+      <div id="combo-rank">B</div>
+      <div id="combo-count">x0</div>
+      <div class="combo-label">COMBO</div>
+    </div>
+
+    <!-- 画面中央：子弹时间激活提示 -->
+    <div id="bullet-time-badge" style="display: none;">
+      <div class="bt-text">TIME DILATION ACTIVE</div>
+    </div>
+
+    <!-- Roguelite 战术超频三选一升级弹窗 (Overclock Modal) -->
+    <div id="overclock-modal" style="display: none;">
+      <div class="overclock-container">
+        <div class="oc-header">
+          <div class="oc-badge">LEVEL UP! 战术超频升级</div>
+          <div class="oc-title">选择一项战斗协议植入女武神芯片</div>
+        </div>
+        <div class="oc-cards-grid" id="oc-cards-grid">
+          <!-- 动态三张卡牌由 TS 注入 -->
+        </div>
+        <div class="oc-footer">按键盘 [1] [2] [3] 或鼠标点击快速选定</div>
+      </div>
+    </div>
+
+    <!-- 战术强化商城终端 (Shop Modal [B]) -->
+    <div id="shop-modal" style="display: none;">
+      <div class="menu-card shop-card">
+        <div class="game-logo shop-logo">TACTICAL ARSENAL & CHIPS</div>
+        <div class="game-sub">战术军火与纳米芯片工坊 · 消耗战术积分强化战能</div>
+
+        <div class="shop-grid">
+          <div class="shop-item">
+            <div class="item-title">弹匣扩容协议 (Mag Capacity)</div>
+            <div class="item-desc">大幅提升所有枪械弹匣容量 +50% 及备用弹药。</div>
+            <button class="buy-btn" data-item="mag" data-cost="100">购买 [100 积分]</button>
+          </div>
+          <div class="shop-item">
+            <div class="item-title">纳米共生芯片 (Nanite Lifesteal)</div>
+            <div class="item-desc">造成武器伤害的 15% 自动转化为护盾与生命值。</div>
+            <button class="buy-btn" data-item="lifesteal" data-cost="150">购买 [150 积分]</button>
+          </div>
+          <div class="shop-item">
+            <div class="item-title">高能穿透核心 (Pierce Rounds)</div>
+            <div class="item-desc">突击步枪与狙击枪子弹可贯穿多个目标。</div>
+            <button class="buy-btn" data-item="pierce" data-cost="200">购买 [200 积分]</button>
+          </div>
+          <div class="shop-item">
+            <div class="item-title">超频供弹模组 (Overclock Fire-Rate)</div>
+            <div class="item-desc">提升所有主副武器射速 +25%。</div>
+            <button class="buy-btn" data-item="firerate" data-cost="120">购买 [120 积分]</button>
+          </div>
+        </div>
+
+        <button id="shop-close-btn" class="start-btn shop-close-btn">返回战场 [B / ESC]</button>
+      </div>
+    </div>
+
+    <!-- 启动菜单 / 暂停提示层 -->
+    <div id="overlay">
+      <div class="menu-card">
+        <div class="game-logo">PROJECT VALKYRIE</div>
+        <div class="game-sub">现代战争前哨站 × CS:GO 爆破竞技 × 《剑星》伊芙高精战术射击</div>
+
+        <div class="mode-selector">
+          <button type="button" id="mode-btn-wave" class="mode-card active">
+            <div class="mc-title">前哨波次生存 (PVE)</div>
+            <div class="mc-desc">10 波次防守 · 超频芯片 & 技能 · 迎战重甲 Boss</div>
+          </button>
+          <button type="button" id="mode-btn-pvp" class="mode-card">
+            <div class="mc-title">CS:GO 5v5 爆破竞技 (PVP)</div>
+            <div class="mc-desc">A/B 双包点三线图 · 经济买枪 · 烟闪雷 C4 攻防</div>
+          </button>
+        </div>
+
+        <div id="pvp-start-opts" class="pvp-start-opts" style="display: none;">
+          <div class="pvp-opt-group">
+            <span>选择首发阵营：</span>
+            <button type="button" id="pvp-team-ct" class="team-pick-btn active ct">反恐特警 (CT)</button>
+            <button type="button" id="pvp-team-t" class="team-pick-btn t">突击匪徒 (T)</button>
+          </div>
+          <label class="pvp-fps-toggle">
+            <input type="checkbox" id="pvp-lock-fps" checked />
+            <span>锁定正统第一人称 (FPS) — 取消勾选可在对局内按 V 切换三/一人称</span>
+          </label>
+        </div>
+
+        <div class="control-guide">
+          <div class="guide-item"><span class="key">鼠标移动</span> 自由瞄准 (Pointer Lock)</div>
+          <div class="guide-item"><span class="key">鼠标左键</span> 射击 / 持续开火</div>
+          <div class="guide-item"><span class="key">鼠标右键</span> 精准开镜瞄准 (ADS)</div>
+          <div class="guide-item"><span class="key">W A S D</span> 战术移动</div>
+          <div class="guide-item"><span class="key">SPACE</span> 跳跃 / 贴掩体翻越 (Vault) / 攀爬高台 (Mantle)</div>
+          <div class="guide-item"><span class="key">C 键</span> 战术蹲伏 / 奔跑滑铲</div>
+          <div class="guide-item"><span class="key">Z 键</span> 战术卧倒匍匐 (可藏于矮墙/草丛后)</div>
+          <div class="guide-item"><span class="key">1 2 3 4</span> 切换军械 (M4A1/M870/AX-50/M32A1榴弹)</div>
+          <div class="guide-item"><span class="key">R 键</span> 战术换弹</div>
+          <div class="guide-item"><span class="key">Q 键</span> 女武神 EMP 磁暴脉冲</div>
+          <div class="guide-item"><span class="key">E 键</span> 超频子弹时间 (时空停滞)</div>
+          <div class="guide-item"><span class="key">G 键</span> 发射极低温冰球 (急冻大范围敌人)</div>
+          <div class="guide-item"><span class="key">F / ALT</span> 360° 自由环视 (第三人称下欣赏全貌)</div>
+          <div class="guide-item"><span class="key">V 键</span> 一/三人称自由切换 (FPS / TPS)</div>
+          <div class="guide-item"><span class="key">U 键</span> 切换美少女 (赛博哥特双马尾 / 清纯甜美短发)</div>
+          <div class="guide-item"><span class="key">K 键</span> 切换黑丝款式 (连裤透肉 / 过膝绝对领域)</div>
+          <div class="guide-item"><span class="key">L 键</span> 切换黑丝厚度 (30D 极薄 / 50D 经典 / 80D 浓密)</div>
+          <div class="guide-item"><span class="key">P 键</span> 切换《剑星》专属角色高光轮廓背光</div>
+          <div class="guide-item"><span class="key">O 键</span> 切换等离子光翼展开/收起</div>
+          <div class="guide-item"><span class="key">I 键</span> 战术武器旋转检视</div>
+          <div class="guide-item"><span class="key">B 键</span> 打开局内随身战术商城</div>
+        </div>
+
+        <button id="start-btn" class="start-btn">锁定视口 · 启动战术出击</button>
+      </div>
+    </div>
+
+    <!-- 全屏战略战术地图系统 (按 [M] 展开) -->
+    <div id="tactical-map-modal" style="display: none;">
+      <div class="menu-card map-card">
+        <div class="map-header">
+          <div class="game-logo map-logo">TACTICAL SATELLITE MAP</div>
+          <div class="game-sub">全息卫星俯瞰地图 · [M] 键或点击外部关闭</div>
+        </div>
+        <div class="map-canvas-box">
+          <canvas id="big-map-canvas" width="560" height="560"></canvas>
+        </div>
+        <div class="map-legend">
+          <span class="legend-item"><span class="legend-dot dot-player"></span> 女武神当前位置</span>
+          <span class="legend-item"><span class="legend-dot dot-enemy"></span> 敌方战术步兵/冲锋手</span>
+          <span class="legend-item"><span class="legend-dot dot-boss"></span> 重装防爆首领</span>
+          <span class="legend-item"><span class="legend-dot dot-barrel"></span> 高爆反应桶</span>
+          <span class="legend-item"><span class="legend-dot dot-jump"></span> 战术弹射台</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- 游戏结束结算面板 -->
+    <div id="game-over-modal" style="display: none;">
+      <div class="menu-card game-over-card">
+        <div class="game-logo defeat">MISSION FAILED</div>
+        <div class="game-sub">女武神装甲能量耗尽 · 战术信号中断</div>
+
+        <div class="stats-grid">
+          <div class="stat-item">
+            <div class="stat-num" id="stat-score">0</div>
+            <div class="stat-lbl">最终作战战果</div>
+          </div>
+          <div class="stat-item">
+            <div class="stat-num" id="stat-wave">1</div>
+            <div class="stat-lbl">抵御进攻波次</div>
+          </div>
+          <div class="stat-item">
+            <div class="stat-num" id="stat-combo">0</div>
+            <div class="stat-lbl">最高连击记录</div>
+          </div>
+        </div>
+
+        <button id="restart-btn" class="start-btn">重构神经连接 · 重新作战</button>
+      </div>
+    </div>
+
+    <!-- CS:GO 5v5 PVP 全屏闪光致盲层与顶部战局条 -->
+    <div id="flash-overlay"></div>
+
+    <div id="pvp-scoreboard-top" style="display: none;">
+      <div class="pvp-team-pill ct">
+        <span class="pvp-team-tag">CT</span>
+        <div id="pvp-ct-dots" class="pvp-dots"></div>
+        <span id="pvp-ct-score" class="pvp-score-num">0</span>
+      </div>
+      <div class="pvp-clock-pill">
+        <div id="pvp-round-timer">0:06</div>
+        <div id="pvp-round-badge">R1 / BO13</div>
+      </div>
+      <div class="pvp-team-pill t">
+        <span id="pvp-t-score" class="pvp-score-num">0</span>
+        <div id="pvp-t-dots" class="pvp-dots"></div>
+        <span class="pvp-team-tag">T</span>
+      </div>
+    </div>
+
+    <div id="pvp-killfeed" style="display: none;"></div>
+
+    <div id="pvp-action-bar" style="display: none;">
+      <div id="pvp-action-text">长按 [E] 键安装 C4 炸弹</div>
+      <div class="pvp-action-track"><div id="pvp-action-fill"></div></div>
+    </div>
+    <div id="pvp-spectate-badge" style="display: none;">观战视角</div>
+
+    <div id="pvp-utility-hud" style="display: none;">
+      <div class="pvp-eco-row">
+        <span class="pvp-money-tag" id="pvp-money-val">$800</span>
+        <span class="pvp-armor-tag">护甲 <b id="pvp-armor-val">0</b></span>
+        <span id="pvp-kit-badge" class="pvp-gear-badge kit" style="display: none;">拆弹钳</span>
+        <span id="pvp-c4-badge" class="pvp-gear-badge c4" style="display: none;">C4</span>
+      </div>
+      <div class="pvp-grenade-row">
+        <span class="pvp-util-pill">[4] 烟雾 <b id="pvp-util-smoke">0</b></span>
+        <span class="pvp-util-pill">[5] 闪光 <b id="pvp-util-flash">0</b></span>
+        <span class="pvp-util-pill">[6] 高爆 <b id="pvp-util-he">0</b></span>
+      </div>
+    </div>
+
+    <!-- CS:GO 局内购买军械弹窗 [B] -->
+    <div id="pvp-buy-modal" style="display: none;">
+      <div class="menu-card shop-card pvp-buy-card">
+        <div class="pvp-buy-header">
+          <div>
+            <div class="game-logo shop-logo">CS:GO TACTICAL BUY MENU</div>
+            <div id="pvp-buy-status" class="game-sub">点击或按数字快速购买 · [B / ESC] 返回战场</div>
+          </div>
+          <div class="pvp-buy-wallet">当前资金: <b id="pvp-buy-money">$800</b></div>
+        </div>
+        <div class="pvp-buy-grid">
+          <button class="pvp-buy-btn" data-buy="smg"><span class="pb-name">UMP-45 冲锋枪</span><span class="pb-cost">$1200</span><span class="pb-sub">高机动 · 击杀赏金 $600</span></button>
+          <button class="pvp-buy-btn" data-buy="sg"><span class="pb-name">M870 破门霰弹</span><span class="pb-cost">$1500</span><span class="pb-sub">近战威力 · 击杀赏金 $900</span></button>
+          <button class="pvp-buy-btn" data-buy="ar"><span class="pb-name">M4A1 / AK 主力步枪</span><span class="pb-cost">$2700</span><span class="pb-sub">全距离对枪核心步枪</span></button>
+          <button class="pvp-buy-btn" data-buy="railgun"><span class="pb-name">AX-50 狙击步枪 (AWP)</span><span class="pb-cost">$4750</span><span class="pb-sub">中路双门架点穿甲一枪</span></button>
+          <button class="pvp-buy-btn" data-buy="armor"><span class="pb-name">全甲防弹衣 + 头盔</span><span class="pb-cost">$1000</span><span class="pb-sub">减免 38% 躯干/手枪爆头伤</span></button>
+          <button class="pvp-buy-btn" data-buy="defuse_kit"><span class="pb-name">CT 拆弹钳 (Defuse Kit)</span><span class="pb-cost">$400</span><span class="pb-sub">拆弹耗时 7.0s → 3.5s</span></button>
+          <button class="pvp-buy-btn" data-buy="smoke"><span class="pb-name">烟雾弹 [4]</span><span class="pb-cost">$300</span><span class="pb-sub">15s 浓烟封锁 AI 与视野</span></button>
+          <button class="pvp-buy-btn" data-buy="flash"><span class="pb-name">闪光震撼弹 [5]</span><span class="pb-cost">$200</span><span class="pb-sub">致盲直视敌军 2.6s</span></button>
+          <button class="pvp-buy-btn" data-buy="he"><span class="pb-name">M67 高爆手雷 [6]</span><span class="pb-cost">$300</span><span class="pb-sub">范围内掩体后衰减破片杀伤</span></button>
+        </div>
+        <button id="pvp-buy-close-btn" class="start-btn shop-close-btn">完成购买 · 返回对局 [B / ESC]</button>
+      </div>
+    </div>
+
+    <!-- [TAB] 5v5 实时计分板 -->
+    <div id="pvp-tab-scoreboard" style="display: none;">
+      <div class="pvp-sb-card">
+        <div class="pvp-sb-title"><span>CT (<b id="pvp-tab-score-ct">0</b>)</span><span id="pvp-tab-round">第 1 回合</span><span>T (<b id="pvp-tab-score-t">0</b>)</span></div>
+        <div class="pvp-sb-columns">
+          <div class="pvp-sb-col ct">
+            <div class="sb-hdr"><span>反恐特警 CT</span><span>状态</span><span>K / D</span><span>资金</span></div>
+            <div id="pvp-tab-ct-rows"></div>
+          </div>
+          <div class="pvp-sb-col t">
+            <div class="sb-hdr"><span>突击匪徒 T</span><span>状态</span><span>K / D</span><span>资金</span></div>
+            <div id="pvp-tab-t-rows"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- PVP 整场胜负结算弹窗 -->
+    <div id="pvp-match-end-modal" style="display: none;">
+      <div class="menu-card game-over-card">
+        <div id="pvp-match-title" class="game-logo">VICTORY</div>
+        <div id="pvp-match-sub" class="game-sub">比赛结束</div>
+        <div id="pvp-match-score" class="pvp-final-score">CT 7 : 4 T</div>
+        <div style="display:flex; gap:12px; margin-top:16px;">
+          <button id="pvp-rematch-btn" class="start-btn" style="flex:1;">再来一局 BO13</button>
+          <button id="pvp-back-menu-btn" class="start-btn shop-close-btn" style="flex:1; margin-top:0;">返回模式菜单</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 脚本主入口 -->
+    <script type="module" src="/src/game/main.ts"></script>
+  </body>
+</html>

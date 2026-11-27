@@ -1,0 +1,22 @@
+{
+  "name": "project-valkyrie-3d",
+  "private": true,
+  "version": "0.1.0-pre.1",
+  "description": "Project Valkyrie 3D — Modern Warfare FOB Wave PVE & CS:GO 5v5 Tactical Bomb Defusal PVP (Three.js + TypeScript)",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@pixiv/three-vrm": "^3.5.5",
+    "simplex-noise": "^4.0.3",
+    "three": "^0.183.1"
+  },
+  "devDependencies": {
+    "@types/three": "^0.183.0",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.1"
+  }
+}
